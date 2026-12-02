@@ -46,16 +46,14 @@ html,body{width:100%;height:100%;overflow:hidden}
 }
 
 .status-panel{top:auto;right:16px;bottom:16px;width:300px;display:flex;flex-direction:column;overflow:hidden;font-size:12px}
-.status-panel[hidden]{display:none}.status-panel.collapsed{width:300px;max-width:calc(100% - 32px)}
-.status-panel-head{display:flex;align-items:center;gap:8px;padding:8px 10px 4px 12px}
-.status-panel-toggle{display:flex;flex:1;min-width:0;align-items:center;gap:6px;padding:0;border:0;background:transparent;color:var(--ink);font-family:inherit;font-size:13px;font-weight:800;cursor:pointer;text-align:left}
+.status-panel[hidden],.status-panel-content[hidden]{display:none}
+.status-panel.collapsed{width:auto}
+.status-panel-toggle{display:flex;width:100%;min-height:44px;align-items:center;gap:10px;padding:0 12px;border:0;background:transparent;color:var(--ink);font-family:inherit;font-size:13px;font-weight:800;cursor:pointer;text-align:left}
+.status-panel-toggle:hover{background:#edf4eb}
 .status-panel-chevron{margin-left:auto;color:#5f6b63;font-size:12px}
+.status-panel-content{display:flex;flex-direction:column;min-height:0}
 .status-panel-badges{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:0 12px 8px}
-.status-panel.collapsed .status-panel-badges{padding:0 10px 8px}
-.status-panel-fail{display:none;color:#9c2b28;font-size:11px;font-weight:700;line-height:1.35;white-space:normal}
-.status-panel.collapsed .status-panel-fail{display:inline;max-width:100%}
 .status-panel-body{overflow:auto;padding:10px 12px 12px}
-.status-panel.collapsed .status-panel-body{display:none}
 .status-badge{flex:0 0 auto;padding:2px 8px;border:1px solid #cfd8cd;border-radius:99px;background:#eff1ef;color:#4f5c52;font-size:11px;font-weight:800;letter-spacing:.04em;white-space:nowrap}
 .status-badge[data-state=healthy]{border-color:#b8d9b6;background:#e6f3e3;color:#2f6b3f}
 .status-badge[data-state=met]{border-color:#b8d9b6;background:#e6f3e3;color:#2f6b3f}
@@ -95,5 +93,4 @@ html,body{width:100%;height:100%;overflow:hidden}
 .status-message{margin:0 0 6px;color:#782321;font-size:12px;line-height:1.5}
 @media(max-width:700px){
   .status-panel{right:8px;bottom:84px;width:min(300px,calc(100% - 16px))}
-  .status-panel.collapsed{width:min(300px,calc(100% - 16px))}
 }

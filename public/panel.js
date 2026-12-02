@@ -2,10 +2,9 @@ const statusPanel = document.querySelector('#status-panel');
 const statusPanelBadges = document.createElement('div');
 const goalsBadge = document.createElement('span');
 const loadBadge = document.createElement('span');
-const firstFailure = document.createElement('span');
+const statusPanelContent = document.createElement('div');
 const statusPanelBody = document.createElement('div');
 const statusPanelToggle = document.createElement('button');
-const compactScreen = window.matchMedia('(max-width: 550px)');
 const statusWords = { idle: 'Idle', healthy: 'Healthy', strained: 'Strained', overloaded: 'Overloaded', invalid: 'Invalid', incomplete: 'Incomplete' };
 const backlogWords = { onTime: 'On time', late: 'Late' };
 const countUnits = { replies: ['reply', 'replies'] };
@@ -66,9 +65,12 @@ function statusPanelNode(tag, className, text) {
 }
 
 function setStatusPanelExpanded(expanded) {
+  statusPanelContent.hidden = !expanded;
   statusPanel.classList.toggle('collapsed', !expanded);
   statusPanelToggle.setAttribute('aria-expanded', String(expanded));
+  statusPanelToggle.querySelector('.status-panel-title').textContent = expanded ? 'Hide hint' : 'Show hint';
   statusPanelToggle.querySelector('.status-panel-chevron').textContent = expanded ? '▾' : '▸';
+  if (expanded) renderStatusPanel(lastStatusDetail);
 }
 
 function fitStatusPanel() {
@@ -223,11 +225,9 @@ function renderStatusBadges(detail) {
   const state = detail ? detail.system.status : 'incomplete';
   loadBadge.textContent = goals.length ? `Load: ${statusWords[state]}` : statusWords[state];
   loadBadge.dataset.state = state;
-  firstFailure.textContent = failedGoal ? `✗ ${failedGoal.label}` : '';
 }
 
 function renderStatusPanel(detail) {
-  lastStatusDetail = detail;
   renderStatusBadges(detail);
   statusPanelBody.replaceChildren();
   if (!detail) {
@@ -235,6 +235,7 @@ function renderStatusPanel(detail) {
   } else if (detail.system.status === 'invalid') {
     statusPanelBody.append(statusMessageSection(detail.messages));
   } else {
+    if (detail.messages.length) statusPanelBody.append(statusMessageSection(detail.messages));
     if (detail.goals.length) statusPanelBody.append(statusGoalSection(detail.goals));
     statusPanelBody.append(statusSystemSection(detail.system, detail.components));
     if (detail.components.length) statusPanelBody.append(statusComponentSection(detail.components));
@@ -244,24 +245,25 @@ function renderStatusPanel(detail) {
 }
 
 function onDesignEvaluated(event) {
-  renderStatusPanel(event.detail);
+  lastStatusDetail = event.detail;
+  if (!statusPanelContent.hidden) renderStatusPanel(lastStatusDetail);
 }
 
 function watchDeployStage() {
   const stage = document.querySelector('#step-count');
   if (!stage || typeof MutationObserver !== 'function') return;
-  new MutationObserver(() => renderStatusBadges(lastStatusDetail)).observe(stage, { childList: true, characterData: true, subtree: true });
+  new MutationObserver(() => {
+    if (!statusPanelContent.hidden) renderStatusBadges(lastStatusDetail);
+  }).observe(stage, { childList: true, characterData: true, subtree: true });
 }
 
 function buildStatusPanel() {
-  const head = statusPanelNode('div', 'status-panel-head');
   statusPanelToggle.type = 'button';
   statusPanelToggle.className = 'status-panel-toggle';
-  statusPanelToggle.setAttribute('aria-controls', 'status-panel-body');
+  statusPanelToggle.setAttribute('aria-controls', 'status-panel-content');
   const chevron = statusPanelNode('span', 'status-panel-chevron');
   chevron.setAttribute('aria-hidden', 'true');
-  statusPanelToggle.append(statusPanelNode('span', 'status-panel-title', 'Design status'), chevron);
-  head.append(statusPanelToggle);
+  statusPanelToggle.append(statusPanelNode('span', 'status-panel-title'), chevron);
   statusPanelBadges.className = 'status-panel-badges';
   statusPanelBadges.setAttribute('aria-live', 'polite');
   statusPanelBadges.setAttribute('aria-atomic', 'true');
@@ -271,18 +273,18 @@ function buildStatusPanel() {
   loadBadge.className = 'status-badge';
   loadBadge.dataset.state = 'incomplete';
   loadBadge.textContent = 'Incomplete';
-  firstFailure.className = 'status-panel-fail';
-  statusPanelBadges.append(goalsBadge, loadBadge, firstFailure);
+  statusPanelBadges.append(goalsBadge, loadBadge);
   statusPanelBody.className = 'status-panel-body';
-  statusPanelBody.id = 'status-panel-body';
-  statusPanel.append(head, statusPanelBadges, statusPanelBody);
+  statusPanelContent.id = 'status-panel-content';
+  statusPanelContent.className = 'status-panel-content';
+  statusPanelContent.append(statusPanelBadges, statusPanelBody);
+  statusPanel.append(statusPanelToggle, statusPanelContent);
+  setStatusPanelExpanded(false);
   statusPanel.hidden = false;
-  statusPanelToggle.addEventListener('click', () => setStatusPanelExpanded(statusPanelToggle.getAttribute('aria-expanded') !== 'true'));
-  compactScreen.addEventListener('change', event => setStatusPanelExpanded(!event.matches));
+  statusPanelToggle.addEventListener('click', () => setStatusPanelExpanded(statusPanelContent.hidden));
   window.addEventListener('resize', fitStatusPanel);
   const palette = document.querySelector('#palette');
   if (palette) palette.addEventListener('toggle', fitStatusPanel);
-  setStatusPanelExpanded(!compactScreen.matches);
   fitStatusPanel();
   watchDeployStage();
 }

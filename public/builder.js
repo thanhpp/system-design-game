@@ -20,7 +20,7 @@ const narrowScreen = window.matchMedia('(max-width: 700px)');
 const types = builderProblem ? builderProblem.components.allowed : [];
 const requiredLinks = builderProblem ? builderProblem.requiredLinks : [];
 const stepDurationMs = 1800;
-const readyText = 'Deploy a valid design to run the checks.';
+const readyText = 'Deploy your design to run the checks.';
 const edges = ['top', 'right', 'bottom', 'left'];
 const normals = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
 const positions = {};
@@ -637,9 +637,8 @@ function designMissingParts() {
 
 function validateDesign() {
   const missing = designMissingParts();
-  if (missing.blocks.length) return `Place the missing blocks: ${missing.blocks.join(', ')}.`;
-  if (!missing.links.length) return '';
-  return `Add ${missing.links.join(' and ')}.`;
+  if (!missing.blocks.length && !missing.links.length) return '';
+  return 'Some blocks or connections are missing. Use Show hint to see what is missing.';
 }
 
 function validateSettings() {
@@ -682,14 +681,16 @@ function showDesignError(message) {
 }
 
 function showFailure(outcome) {
-  const messages = [builderProblem.resultText.fail, ...outcome.goals.filter(goal => !goal.pass).map(goal => goal.message), ...outcome.messages];
+  const messages = [builderProblem.resultText.fail, ...outcome.goals.filter(goal => !goal.pass).map(goal => goal.message)];
+  if (outcome.system.status === 'invalid') messages.push(...outcome.messages);
+  else if (outcome.messages.length) messages.push('Use Show hint for details.');
   lessonPanel.open = true;
   count.textContent = 'NEEDS CHANGES';
   statusCard.classList.add('has-error');
   errorHeading.hidden = false;
   status.textContent = messages.filter(Boolean).join(' ');
   statusCard.scrollIntoView({ block: 'nearest' });
-  say('The design missed a goal. Read the mission brief for the result.');
+  say('The design did not pass. Read the mission brief for the result.');
 }
 
 function playSteps() {

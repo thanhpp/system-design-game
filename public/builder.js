@@ -38,6 +38,19 @@ let pulseLink = null;
 let selectedLink = null;
 let pulseTimer = null;
 let continueLink = null;
+let deploymentState = 'preview';
+
+function setDeploymentState(state) {
+  deploymentState = state;
+  document.dispatchEvent(new CustomEvent('deployment-state-changed', { detail: state }));
+}
+
+function showBoardOutcome(message, state) {
+  const outcome = document.querySelector('#board-outcome');
+  outcome.textContent = message;
+  outcome.dataset.state = state;
+  outcome.hidden = false;
+}
 
 function label(type) { return componentDefinitions[type].label; }
 
@@ -110,7 +123,7 @@ function renderSettings() {
     const input = entry.value === undefined ? createSettingInput(entry, definition, start) : null;
     const record = { entry, definition, start, input };
     settingRecords.set(settingKey(entry), record);
-    if (input) settingsPanel.append(settingRow(record));
+    if (input) { record.row = settingRow(record); settingsPanel.append(record.row); }
   }
   updateSettingStates();
 }
@@ -129,6 +142,7 @@ function createSettingInput(entry, definition, start) {
     input.max = String(max);
     input.required = true;
     input.addEventListener('input', onSettingChange);
+    input.addEventListener('change', () => normalizeNumber(input, entry, definition));
   }
   input.value = String(start);
   return input;
@@ -144,6 +158,8 @@ function settingRow(record) {
     const { min, max } = rangeOf(record.entry, record.definition);
     const hint = document.createElement('small');
     hint.textContent = `${min} to ${max}`;
+    hint.setAttribute('aria-live', 'polite');
+    record.hint = hint;
     row.append(hint);
   }
   return row;
@@ -151,7 +167,20 @@ function settingRow(record) {
 
 function updateSettingStates() {
   for (const record of settingRecords.values()) {
-    if (record.input) record.input.disabled = !positions[record.entry.type];
+    if (record.input) record.row.hidden = !positions[record.entry.type];
+  }
+}
+
+function normalizeNumber(input, entry, definition) {
+  const record = settingRecords.get(settingKey(entry));
+  const { min, max } = rangeOf(entry, definition);
+  const raw = input.value;
+  if (raw !== '' && Number.isFinite(Number(raw)) && (Number(raw) < min || Number(raw) > max)) {
+    input.value = String(Math.max(min, Math.min(max, Number(raw))));
+    record.hint.textContent = `Allowed range ${min} to ${max}; adjusted to ${input.value}.`;
+    onSettingChange();
+  } else {
+    record.hint.textContent = raw === '' ? `Enter a value from ${min} to ${max}.` : `${min} to ${max}`;
   }
 }
 
@@ -184,7 +213,8 @@ function designSnapshot() {
 }
 
 function reevaluateDesign() {
-  const outcome = validateDesign() ? null : evaluate(designSnapshot(), builderProblem);
+  const evaluated = evaluate(designSnapshot(), builderProblem);
+  const outcome = evaluated.system.status === 'invalid' ? evaluated : (validateDesign() || validateSettings() ? null : evaluated);
   window.lastDesignResult = outcome;
   document.dispatchEvent(new CustomEvent('design-evaluated', { detail: outcome }));
   return outcome;
@@ -194,7 +224,7 @@ function placeStartComponents() {
   const startTypes = builderProblem.components.start || [];
   startTypes.forEach((type, index) => {
     const x = board.clientWidth * (index + 1) / (startTypes.length + 1);
-    place(type, x, board.clientHeight * 0.34);
+    place(type, x, board.clientHeight * 0.34, false);
   });
 }
 
@@ -205,6 +235,9 @@ function resetRun() {
   deployButton.setAttribute('aria-disabled', 'false');
   deployLabel.textContent = 'Deploy design';
   result.hidden = true;
+  result.replaceChildren();
+  document.querySelector('#board-outcome').hidden = true;
+  setDeploymentState('preview');
   count.textContent = 'READY';
   statusCard.classList.remove('has-error');
   errorHeading.hidden = true;
@@ -214,7 +247,7 @@ function resetRun() {
 
 function resetSettings() {
   for (const record of settingRecords.values()) {
-    if (record.input) record.input.value = String(record.start);
+    if (record.input) { record.input.value = String(record.start); if (record.hint) { const { min, max } = rangeOf(record.entry, record.definition); record.hint.textContent = `${min} to ${max}`; } }
   }
   updateSettingStates();
 }
@@ -237,6 +270,7 @@ function resetBoard() {
 }
 
 function updateTray() {
+  document.querySelector('#empty-board-hint').hidden = Object.keys(positions).length > 0;
   tray.replaceChildren();
   for (const type of types) {
     const button = document.createElement('button');
@@ -284,9 +318,10 @@ function positionBlock(type) {
   block.style.top = `${positions[type].y * maxY}px`;
 }
 
-function edgePoint(block, edge) {
+function edgePoint(block, edge, role = 'output') {
   const x = block.offsetLeft, y = block.offsetTop, w = block.offsetWidth, h = block.offsetHeight;
-  return { top: { x: x + w / 2, y }, right: { x: x + w, y: y + h / 2 }, bottom: { x: x + w / 2, y: y + h }, left: { x, y: y + h / 2 } }[edge];
+  const offset = role === 'output' ? 12 : -12;
+  return { top: { x: x + w / 2 + offset, y }, right: { x: x + w, y: y + h / 2 + offset }, bottom: { x: x + w / 2 + offset, y: y + h }, left: { x, y: y + h / 2 + offset } }[edge];
 }
 
 function nearestEdge(block, point) {
@@ -297,15 +332,52 @@ function nearestEdge(block, point) {
   }, { edge: 'top', distance: Infinity }).edge;
 }
 
-function curve(a, b, fromEdge, toEdge) {
-  const distance = Math.max(35, Math.min(140, Math.hypot(b.x - a.x, b.y - a.y) * 0.45));
-  const from = normals[fromEdge], to = normals[toEdge];
-  return `M ${a.x} ${a.y} C ${a.x + from[0] * distance} ${a.y + from[1] * distance}, ${b.x + to[0] * distance} ${b.y + to[1] * distance}, ${b.x} ${b.y}`;
+function curve(a, b, fromEdge, toEdge, link) {
+  if (!link) {
+    const distance = Math.max(35, Math.min(140, Math.hypot(b.x - a.x, b.y - a.y) * 0.45));
+    const from = normals[fromEdge], to = normals[toEdge];
+    return `M ${a.x} ${a.y} C ${a.x + from[0] * distance} ${a.y + from[1] * distance}, ${b.x + to[0] * distance} ${b.y + to[1] * distance}, ${b.x} ${b.y}`;
+  }
+  const pad = 18;
+  const start = { x: a.x + normals[fromEdge][0] * pad, y: a.y + normals[fromEdge][1] * pad };
+  const end = { x: b.x + normals[toEdge][0] * pad, y: b.y + normals[toEdge][1] * pad };
+  const obstacles = [...board.querySelectorAll('.placed')].map(block => ({
+    left: block.offsetLeft - 10, right: block.offsetLeft + block.offsetWidth + 10,
+    top: block.offsetTop - 10, bottom: block.offsetTop + block.offsetHeight + 10
+  }));
+  const xs = [...new Set([start.x, end.x, ...obstacles.flatMap(r => [r.left, r.right])])].sort((x, y) => x - y);
+  const ys = [...new Set([start.y, end.y, ...obstacles.flatMap(r => [r.top, r.bottom])])].sort((x, y) => x - y);
+  const points = xs.flatMap(x => ys.map(y => ({ x, y }))).filter(p =>
+    p.x >= 0 && p.x <= board.clientWidth && p.y >= 0 && p.y <= board.clientHeight &&
+    !obstacles.some(r => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom));
+  const clear = (p, q) => !obstacles.some(r => p.x === q.x
+    ? p.x > r.left && p.x < r.right && Math.max(p.y, q.y) > r.top && Math.min(p.y, q.y) < r.bottom
+    : p.y > r.top && p.y < r.bottom && Math.max(p.x, q.x) > r.left && Math.min(p.x, q.x) < r.right);
+  const first = points.findIndex(p => p.x === start.x && p.y === start.y);
+  const last = points.findIndex(p => p.x === end.x && p.y === end.y);
+  if (first < 0 || last < 0) return curve(a, b, fromEdge, toEdge);
+  const distances = points.map(() => Infinity), previous = points.map(() => -1), visited = new Set();
+  distances[first] = 0;
+  while (visited.size < points.length) {
+    let current = -1;
+    for (let i = 0; i < points.length; i++) if (!visited.has(i) && (current < 0 || distances[i] < distances[current])) current = i;
+    if (current < 0 || !Number.isFinite(distances[current]) || current === last) break;
+    visited.add(current);
+    points.forEach((point, i) => {
+      if (visited.has(i) || (point.x !== points[current].x && point.y !== points[current].y) || !clear(point, points[current])) return;
+      const distance = distances[current] + Math.abs(point.x - points[current].x) + Math.abs(point.y - points[current].y);
+      if (distance < distances[i]) { distances[i] = distance; previous[i] = current; }
+    });
+  }
+  if (!Number.isFinite(distances[last])) return curve(a, b, fromEdge, toEdge);
+  const route = [];
+  for (let i = last; i !== -1; i = previous[i]) route.unshift(points[i]);
+  return `M ${a.x} ${a.y} ${route.map(p => `L ${p.x} ${p.y}`).join(' ')} L ${b.x} ${b.y}`;
 }
 
 function addPath(a, b, fromEdge, toEdge, className, link) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-  path.setAttribute('d', curve(a, b, fromEdge, toEdge));
+  path.setAttribute('d', curve(a, b, fromEdge, toEdge, link));
   path.setAttribute('class', className);
   if (link) { path.dataset.from = link.from; path.dataset.to = link.to; }
   lines.append(path);
@@ -318,10 +390,10 @@ function drawLinks() {
     if (!from || !to) return;
     const active = activeLink && activeLink.from === link.from && activeLink.to === link.to;
     const pulse = pulseLink === link;
-    const a = edgePoint(from, link.fromEdge), b = edgePoint(to, link.toEdge);
+    const a = edgePoint(from, link.fromEdge), b = edgePoint(to, link.toEdge, 'input');
     addPath(a, b, link.fromEdge, link.toEdge, `connection${active ? ' active' : ''}${pulse ? ' pulse' : ''}${selectedLink === link ? ' selected' : ''}`, link);
     const hit = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    hit.setAttribute('d', curve(a, b, link.fromEdge, link.toEdge));
+    hit.setAttribute('d', curve(a, b, link.fromEdge, link.toEdge, link));
     hit.setAttribute('class', 'connection-hit');
     hit.setAttribute('tabindex', '0');
     hit.setAttribute('role', 'button');
@@ -341,7 +413,7 @@ function drawLinks() {
     if (from) {
       const target = wireDrag.target && blockFor(wireDrag.target);
       const toEdge = target ? nearestEdge(target, wireDrag.point) : 'left';
-      const end = target && validDestination(wireDrag.target) ? edgePoint(target, toEdge) : wireDrag.point;
+      const end = target && validDestination(wireDrag.target) ? edgePoint(target, toEdge, 'input') : wireDrag.point;
       addPath(edgePoint(from, source.edge), end, source.edge, toEdge, 'connection preview');
     }
   }
@@ -433,7 +505,8 @@ function targetAt(event) {
   return block && board.contains(block) ? block : null;
 }
 
-function place(type, x, y) {
+function place(type, x, y, focus = true) {
+  resetRun();
   const block = document.createElement('div');
   block.className = 'placed';
   block.dataset.type = type;
@@ -443,19 +516,19 @@ function place(type, x, y) {
   body.setAttribute('aria-label', `${label(type)}. Drag or use arrow keys to move. Activate as a connection destination.`);
   body.append(createComponent(type));
   block.append(body);
-  edges.forEach(edge => {
+  edges.forEach(edge => ['input', 'output'].forEach(role => {
     const dot = document.createElement('button');
     dot.type = 'button';
-    dot.className = `edge-dot edge-${edge}`;
-    dot.setAttribute('aria-label', `${label(type)} ${edge} connection point`);
+    dot.className = `edge-dot edge-${edge} edge-${role}`;
+    dot.setAttribute('aria-label', `${label(type)} ${edge} ${role} connector`);
     dot.addEventListener('click', event => {
       event.stopPropagation();
       if (dot.dataset.suppressClick) { delete dot.dataset.suppressClick; return; }
       if (running) return;
-      if (source) finishConnection(type, edge); else beginConnection(type, edge);
+      if (source && role === 'input') finishConnection(type, edge); else if (!source && role === 'output') beginConnection(type, edge); else say(source ? 'Choose an input connector or destination block.' : 'Choose an output connector to start.');
     });
     dot.addEventListener('pointerdown', event => {
-      if (running || event.button !== 0 || source) return;
+      if (running || event.button !== 0 || source || role !== 'output') return;
       event.stopPropagation();
       wireDrag = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, moved: false, dot };
       dot.setPointerCapture(event.pointerId);
@@ -487,7 +560,17 @@ function place(type, x, y) {
     });
     dot.addEventListener('pointercancel', () => { cancelConnection(); say('Connection cancelled.'); });
     block.append(dot);
-  });
+  }));
+  if (!(builderProblem.components.start || []).includes(type)) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'remove-block';
+    remove.textContent = '×';
+    remove.title = `Remove ${label(type)}`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.addEventListener('click', () => removeBlock(type));
+    block.append(remove);
+  }
   board.append(block);
   positions[type] = { x: 0, y: 0 };
   move(type, x - block.offsetWidth / 2, y - block.offsetHeight / 2);
@@ -500,6 +583,8 @@ function place(type, x, y) {
     const delta = { ArrowLeft: [-10, 0], ArrowRight: [10, 0], ArrowUp: [0, -10], ArrowDown: [0, 10] }[event.key];
     if (!delta) return;
     event.preventDefault();
+    resetRun();
+    reevaluateDesign();
     move(type, block.offsetLeft + delta[0], block.offsetTop + delta[1]);
     say(`${label(type)} moved.`);
   });
@@ -512,7 +597,7 @@ function place(type, x, y) {
     if (!drag || drag.type !== type) return;
     const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
     if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
-    if (drag.moved) move(type, drag.left + dx, drag.top + dy);
+    if (drag.moved) { if (!drag.reset) { resetRun(); reevaluateDesign(); drag.reset = true; } move(type, drag.left + dx, drag.top + dy); }
   });
   body.addEventListener('pointerup', () => {
     if (drag && drag.moved) say(`${label(type)} moved.`);
@@ -532,10 +617,27 @@ function place(type, x, y) {
   selected = null;
   updateTray();
   updateSettingStates();
-  if (!errorHeading.hidden) status.textContent = validateDesign();
   reevaluateDesign();
   say(`${label(type)} placed. Move it or choose another block.`);
-  body.focus();
+  if (focus) body.focus();
+}
+
+function removeBlock(type) {
+  if (running) return;
+  resetRun();
+  cancelConnection();
+  clearConnectionSelection();
+  for (let i = links.length - 1; i >= 0; i--) {
+    if (links[i].from === type || links[i].to === type) links.splice(i, 1);
+  }
+  delete positions[type];
+  blockFor(type).remove();
+  updateTray();
+  updateSettingStates();
+  updateLinks();
+  reevaluateDesign();
+  tray.querySelector(`[data-type="${type}"]`)?.focus();
+  say(`${label(type)} removed, along with its connections.`);
 }
 
 function onBoardClick(event) {
@@ -549,8 +651,8 @@ function onBoardClick(event) {
 function onBoardKeydown(event) {
   if (event.target !== board || !selected || running || !['Enter', ' '].includes(event.key)) return;
   event.preventDefault();
-  const width = narrowScreen.matches ? 100 : 120;
-  const height = narrowScreen.matches ? 125 : 145;
+  const width = narrowScreen.matches ? 100 : 150;
+  const height = narrowScreen.matches ? 125 : 170;
   const candidates = [];
   for (let y = height / 2 + 110; y <= board.clientHeight - height / 2; y += height + 20) {
     for (let x = width / 2 + 16; x <= board.clientWidth - width / 2; x += width + 20) candidates.push({ x, y });
@@ -678,9 +780,11 @@ function deploy() {
   cancelConnection();
   selected = null;
   updateTray();
+  setDeploymentState('deployed');
+  const outcome = reevaluateDesign();
+  if (outcome && outcome.system.status === 'invalid') { showFailure(outcome); return; }
   const error = validateDesign() || validateSettings();
   if (error) { showDesignError(error); return; }
-  const outcome = reevaluateDesign();
   if (outcome.pass) playSteps();
   else showFailure(outcome);
 }
@@ -691,6 +795,7 @@ function showDesignError(message) {
   statusCard.classList.add('has-error');
   errorHeading.hidden = false;
   status.textContent = message;
+  showBoardOutcome(`Deploy failed: ${message}`, 'fail');
   statusCard.scrollIntoView({ block: 'nearest' });
 }
 
@@ -703,6 +808,7 @@ function showFailure(outcome) {
   statusCard.classList.add('has-error');
   errorHeading.hidden = false;
   status.textContent = messages.filter(Boolean).join(' ');
+  showBoardOutcome(`Deploy failed: ${status.textContent}`, 'fail');
   statusCard.scrollIntoView({ block: 'nearest' });
   say('The design did not pass. Read the mission brief for the result.');
 }
@@ -738,6 +844,7 @@ function finishRun() {
   message.textContent = builderProblem.resultText.pass;
   result.replaceChildren(tag, message, continueLink);
   result.hidden = false;
+  showBoardOutcome(`Deployed: ${builderProblem.resultText.pass}`, 'pass');
   lessonPanel.open = true;
   result.scrollIntoView({ block: 'nearest' });
   say('The design passed. Open the mission brief for the result.');

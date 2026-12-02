@@ -211,18 +211,13 @@ function statusLegendSection() {
   return statusPanelNode('p', 'status-legend', glossary);
 }
 
-function statusBeforeDeploy() {
-  const stage = document.querySelector('#step-count');
-  return !stage || stage.textContent.trim() === 'READY';
-}
-
 function renderStatusBadges(detail) {
   const goals = detail ? detail.goals : [];
   const failedGoal = goals.find(goal => !goal.pass);
   goalsBadge.hidden = goals.length === 0;
   if (goals.length) {
     const met = !failedGoal;
-    const preview = statusBeforeDeploy() ? 'Preview · ' : '';
+    const preview = deploymentState === 'preview' ? 'Preview · ' : '';
     goalsBadge.textContent = `${preview}${met ? 'Goals: Met' : 'Goals: Not met'}`;
     goalsBadge.dataset.state = met ? 'met' : 'unmet';
   }
@@ -235,7 +230,8 @@ function renderStatusPanel(detail) {
   renderStatusBadges(detail);
   statusPanelBody.replaceChildren();
   const hint = builderProblem.lesson.hint;
-  if (hint) statusPanelBody.append(statusPanelNode('p', 'status-settings-hint', hint));
+  if (detail && detail.pass && deploymentState === 'preview') statusPanelBody.append(statusPanelNode('p', 'status-settings-hint', 'Preview goals are met. Deploy your design to run the checks.'));
+  else if (hint) statusPanelBody.append(statusPanelNode('p', 'status-settings-hint', hint));
   if (!detail) {
     statusPanelBody.append(statusMissingSection());
   } else if (detail.system.status === 'invalid') {
@@ -253,14 +249,6 @@ function renderStatusPanel(detail) {
 function onDesignEvaluated(event) {
   lastStatusDetail = event.detail;
   if (!statusPanelContent.hidden) renderStatusPanel(lastStatusDetail);
-}
-
-function watchDeployStage() {
-  const stage = document.querySelector('#step-count');
-  if (!stage || typeof MutationObserver !== 'function') return;
-  new MutationObserver(() => {
-    if (!statusPanelContent.hidden) renderStatusBadges(lastStatusDetail);
-  }).observe(stage, { childList: true, characterData: true, subtree: true });
 }
 
 function buildStatusPanel() {
@@ -292,10 +280,11 @@ function buildStatusPanel() {
   const palette = document.querySelector('#palette');
   if (palette) palette.addEventListener('toggle', fitStatusPanel);
   fitStatusPanel();
-  watchDeployStage();
+
 }
 
 if (statusPanel) {
   buildStatusPanel();
   document.addEventListener('design-evaluated', onDesignEvaluated);
+  document.addEventListener('deployment-state-changed', () => { if (!statusPanelContent.hidden) renderStatusPanel(lastStatusDetail); });
 }

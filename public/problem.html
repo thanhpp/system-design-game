@@ -29,6 +29,8 @@
         <svg id="connections" class="connections" role="group" aria-label="Connections"><defs><marker id="arrowhead" viewBox="0 0 8 6" refX="7" refY="3" markerWidth="8" markerHeight="6" orient="auto"><path d="M 1 1 L 7 3 L 1 5"></path></marker></defs><g id="connection-lines"></g></svg>
       </div>
 
+      <p id="empty-board-hint" class="empty-board-hint">Choose a component, then place it on the board.</p>
+      <p id="board-outcome" class="board-outcome" role="status" aria-live="polite" aria-atomic="true" hidden></p>
       <p id="feedback" class="canvas-feedback" role="status" aria-live="polite" aria-atomic="true">Choose a block to begin.</p>
 
       <details class="panel palette" id="palette" open>
@@ -56,7 +58,7 @@
           <span class="eyebrow"></span>
           <p id="problem-tags" class="panel-intro"></p><h1 id="lesson-title"></h1>
           <p id="mission" class="panel-intro"></p>
-          <details class="controls-help"><summary>Canvas controls</summary><p id="board-help" class="hint">Choose a block, then click or tap the canvas to place it. With a keyboard, focus the canvas and press Enter or Space to place it. Drag a block or focus it and use arrow keys to move it. Drag an edge dot to another block, or activate a dot and then a destination block or dot. Press Escape to cancel. Connections are directed.</p></details>
+          <details class="controls-help"><summary>Canvas controls</summary><p id="board-help" class="hint">Choose a block, then click or tap the canvas to place it. With a keyboard, focus the canvas and press Enter or Space to place it. Drag a block or focus it and use arrow keys to move it. Drag an output connector to another block, or activate an output then a destination block or input connector. Use × to remove a non-starting block. Press Escape to cancel. Connections are directed.</p></details>
           <div class="design-feedback"><div class="link-summary"><strong>Connections</strong><ul id="link-list"><li>None yet.</li></ul></div></div>
           <div class="status-card" id="status-card"><div class="status-top"><span class="status-label"><span class="status-dot" aria-hidden="true"></span> CHECK</span><span id="step-count">READY</span></div><div class="error-heading" id="error-heading" hidden><span class="error-icon" aria-hidden="true">!</span><strong>Design needs changes</strong></div><p id="status" role="status" aria-live="polite" aria-atomic="true">Deploy your design to run the checks.</p><div id="result" class="result" hidden></div></div>
         </div>

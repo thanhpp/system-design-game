@@ -74,6 +74,15 @@ const componentDefinitions = {
       targets: { label: 'Backend targets', kind: 'number', min: 1, max: 6, step: 1, default: 1, unit: 'servers' }
     },
     load: settings => ({ capacity: 300 * settings.targets, baseLatencyMs: 2, flags: {} })
+  },
+  appPool: {
+    label: 'App pool', description: 'Identical app servers',
+    icon: '<rect x="5" y="10" width="10" height="27" rx="2"/><rect x="19" y="10" width="10" height="27" rx="2"/><rect x="33" y="10" width="10" height="27" rx="2"/><path d="M9 16h2m12 0h2m12 0h2M9 31h2m12 0h2m12 0h2"/>',
+    color: '#f4cda3',
+    settings: {
+      instances: { label: 'App pool size', kind: 'number', min: 1, max: 6, step: 1, default: 1, unit: 'servers' }
+    },
+    load: settings => ({ capacity: 300 * settings.instances, baseLatencyMs: 40 })
   }
 };
 

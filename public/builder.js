@@ -626,19 +626,33 @@ function removeSelectedLink() {
   say(`Removed ${label(removed.from)} → ${label(removed.to)}.`);
 }
 
+function linkMatches(first, second) {
+  return first.from === second.from && first.to === second.to;
+}
+
+function linkLabel(link) {
+  return `${label(link.from)} → ${label(link.to)}`;
+}
+
 function designMissingParts() {
   return {
     blocks: types.filter(type => !positions[type]).map(label),
-    links: requiredLinks
-      .filter(expected => !links.some(link => link.from === expected.from && link.to === expected.to))
-      .map(expected => `${label(expected.from)} → ${label(expected.to)}`)
+    links: requiredLinks.filter(expected => !links.some(link => linkMatches(link, expected))).map(linkLabel)
   };
+}
+
+function designExtraLinks() {
+  if (builderProblem.allowExtraLinks !== false) return [];
+  return links.filter(link => !requiredLinks.some(expected => linkMatches(link, expected))).map(linkLabel);
 }
 
 function validateDesign() {
   const missing = designMissingParts();
-  if (!missing.blocks.length && !missing.links.length) return '';
-  return 'Some blocks or connections are missing. Use Show hint to see what is missing.';
+  if (missing.blocks.length || missing.links.length) {
+    return 'Some blocks or connections are missing. Use Show hint to see what is missing.';
+  }
+  if (designExtraLinks().length) return 'The path has extra connections. Use Show hint for details.';
+  return '';
 }
 
 function validateSettings() {

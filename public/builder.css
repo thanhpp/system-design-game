@@ -83,6 +83,7 @@ html,body{width:100%;height:100%;overflow:hidden}
 .status-goal-head{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;min-width:0}
 .status-goal[data-pass=true] .status-goal-mark{color:#2f6b3f}.status-goal[data-pass=false] .status-goal-mark{color:#9c2b28}
 .status-goal-label{color:#41564a;overflow-wrap:anywhere}.status-goal-value{justify-self:end;max-width:100%;color:#3c5547;font-weight:700;text-align:right;white-space:nowrap}
+.status-settings-hint{margin:0 0 10px;color:var(--ink);line-height:1.5}
 .status-missing-title{margin:0 0 6px;font-weight:700}
 .status-missing-list{display:grid;gap:3px;margin:0;padding-left:16px;color:#5f6b63;font-size:12px}
 .status-bar-name{color:#5f6b63;font-size:11px;letter-spacing:.02em}

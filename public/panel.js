@@ -8,7 +8,7 @@ const statusPanelToggle = document.createElement('button');
 const statusWords = { idle: 'Idle', healthy: 'Healthy', strained: 'Strained', overloaded: 'Overloaded', invalid: 'Invalid', incomplete: 'Incomplete' };
 const backlogWords = { onTime: 'On time', late: 'Late' };
 const countUnits = { replies: ['reply', 'replies'] };
-const glossary = 'req/s = requests per second · load % = served ÷ capacity · backlog % = drain time ÷ deadline · Load: Healthy < 70%, Strained 70–100%, Overloaded > 100% · Backlog vs deadline: On time ≤ 100%, Late > 100%';
+const glossary = 'req/s = requests per second · load % = arrival rate ÷ capacity · backlog % = drain time ÷ deadline · Load: Healthy < 70%, Strained 70–100%, Overloaded > 100% · Backlog vs deadline: On time ≤ 100%, Late > 100%';
 let lastStatusDetail = null;
 
 function formatStatusRate(rate) {
@@ -88,9 +88,10 @@ function statusMissingItems() {
 
 function statusMissingSection() {
   const section = statusPanelNode('div', 'status-missing');
-  section.append(statusPanelNode('p', 'status-missing-title', 'The design is not complete.'));
+  section.append(statusPanelNode('p', 'status-missing-title', 'Changes to the design path:'));
   const list = statusPanelNode('ul', 'status-missing-list');
   for (const item of statusMissingItems()) list.append(statusPanelNode('li', 'status-missing-item', item));
+  for (const link of designExtraLinks()) list.append(statusPanelNode('li', 'status-missing-item', `Remove ${link}`));
   section.append(list);
   return section;
 }
@@ -230,6 +231,8 @@ function renderStatusBadges(detail) {
 function renderStatusPanel(detail) {
   renderStatusBadges(detail);
   statusPanelBody.replaceChildren();
+  const hint = builderProblem.lesson.hint;
+  if (hint) statusPanelBody.append(statusPanelNode('p', 'status-settings-hint', hint));
   if (!detail) {
     statusPanelBody.append(statusMissingSection());
   } else if (detail.system.status === 'invalid') {

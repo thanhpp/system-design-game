@@ -626,12 +626,20 @@ function removeSelectedLink() {
   say(`Removed ${label(removed.from)} → ${label(removed.to)}.`);
 }
 
+function designMissingParts() {
+  return {
+    blocks: types.filter(type => !positions[type]).map(label),
+    links: requiredLinks
+      .filter(expected => !links.some(link => link.from === expected.from && link.to === expected.to))
+      .map(expected => `${label(expected.from)} → ${label(expected.to)}`)
+  };
+}
+
 function validateDesign() {
-  const missing = types.filter(type => !positions[type]);
-  if (missing.length) return `Place the missing blocks: ${missing.map(label).join(', ')}.`;
-  const absent = requiredLinks.filter(expected => !links.some(link => link.from === expected.from && link.to === expected.to));
-  if (!absent.length) return '';
-  return `Add ${absent.map(link => `${label(link.from)} → ${label(link.to)}`).join(' and ')}.`;
+  const missing = designMissingParts();
+  if (missing.blocks.length) return `Place the missing blocks: ${missing.blocks.join(', ')}.`;
+  if (!missing.links.length) return '';
+  return `Add ${missing.links.join(' and ')}.`;
 }
 
 function validateSettings() {

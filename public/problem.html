@@ -15,6 +15,7 @@
   <script src="./problems/second-read.js" defer></script>
   <script src="./problems/morning-rush.js" defer></script>
   <script src="./catalog.js" defer></script>
+  <script src="./panel.js" defer></script>
   <script src="./builder.js" defer></script>
 </head>
 <body>
@@ -43,6 +44,8 @@
         <span class="tool-divider" aria-hidden="true"></span>
         <button class="primary" id="deploy" type="button" title="Deploy design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span id="deploy-label">Deploy design</span></button>
       </div>
+
+      <aside class="panel status-panel" id="status-panel" aria-label="Design status" hidden></aside>
 
       <details class="panel lesson-panel" id="lesson-panel" open>
         <summary><span><span class="panel-icon" aria-hidden="true">✦</span> Mission brief</span></summary>

@@ -38,10 +38,12 @@ The builder reads every lesson rule from these files. Do not add a lesson rule t
 <script src="./problems/second-read.js" defer></script>
 <script src="./problems/morning-rush.js" defer></script>
 <script src="./catalog.js" defer></script>
+<script src="./panel.js" defer></script>
 <script src="./builder.js" defer></script>
 ```
 
 Deferred scripts run in document order, so `registerProblem` must exist before a problem file runs and `catalog.js` must run after the last problem file.
+`panel.js` must run before `builder.js`, because `builder.js` publishes the first `design-evaluated` event while it starts and `panel.js` must subscribe before that event.
 `catalog.js` builds `sections` and `problems` from `registeredProblems` and keeps those global names, plus `problemUrl` and `problemNavigation`. A section starts at its first problem in load order; problems inside a section sort by `order`. `problems` is `sections.flatMap(section => section.problems)`.
 A new problem adds its `<script src="./problems/<id>.js" defer></script>` tag to both pages, after the other problem files and before `./catalog.js`.
 Keep the level stubs: `public/levels/N/index.html` redirects to `problem.html?id=request-journey` (1), `second-read` (2), and `morning-rush` (3). A new level adds the next stub, one problem file, and the problem script tag in both pages.
@@ -95,7 +97,9 @@ registerProblem({
   steps: [{ active: 'server', from: 'server', to: 'cache', text: 'The server checks the cache.' }],
   resultText: { pass: 'Two readers reused the copy.', fail: 'The design missed a goal. Read the goal list.' },
   check(design, result) {
-    const ttl = design.components.find(component => component.type === 'cache').settings.ttlSeconds;
+    const cache = design.components.find(component => component.type === 'cache');
+    if (!cache) return {};
+    const ttl = cache.settings.ttlSeconds;
     let fetched = -Infinity, databaseReads = 0, staleReplies = 0;
     for (const time of [0, 2, 4, 12]) {
       if (time >= fetched + ttl) { fetched = time; databaseReads += 1; }
@@ -125,7 +129,7 @@ Three forms of a `settings` entry: `{ type, id, options }` narrows a select, `{ 
 
 A goal reads a path into the result: `system.<field>`, `component.<id>.<field>`, or `metrics.<key>` from `check`. `component.<id>.<field>` finds the component by `id` in `result.components`. A path that resolves to `undefined` fails that goal, and its `message` names the path. Goals compare unrounded values; rounding happens only at display. Each result goal holds `{ id, label, pass, actual, target, message }`; `target` is `'≤ <max>'` when `max` exists, else `'≥ <min>'`.
 
-`check(design, result)` runs after the traffic model and before the goals. It returns some or all of `{ metrics, messages, pass }`: `metrics` adds keys that goals read as `metrics.<key>`, `messages` adds lines to `result.messages`, and `pass: false` fails the run. `check` must be pure and must use only its arguments. The second-read staleness replay lives here.
+`check(design, result)` runs after the traffic model and before the goals. It returns some or all of `{ metrics, messages, pass }`: `metrics` adds keys that goals read as `metrics.<key>`, `messages` adds lines to `result.messages`, and `pass: false` fails the run. `check` must be pure and must use only its arguments. A design may lack the component that `check` reads, so guard for it: `second-read` returns `{}` when no cache is placed, and its goals then fail. The second-read staleness replay lives here.
 
 On deploy, the builder plays `steps[]` only after a passing evaluation, then shows `resultText.pass`. On a failure it shows `resultText.fail`, every failed goal `message`, and the `check` messages; it plays no steps.
 
@@ -168,6 +172,22 @@ The board keys one instance per type, so `id` equals `type`. The engine accepts 
 ```
 
 The result shape also feeds the bottom-right status panel, so keep every field present.
+
+## Status panel
+
+`public/panel.js` fills `#status-panel` in `problem.html`. It reads one event:
+
+| Event | `event.detail` |
+| --- | --- |
+| `design-evaluated` | The `evaluate()` result: `{ components, system, metrics, goals, pass, messages }`. |
+
+The event fires on load, on a placement, on a link change, on undo, on reset, and on a setting change. A `null` payload means that a block or a required link is missing, and `evaluate()` did not run. The panel then shows `Incomplete` and lists the missing items.
+
+`designMissingParts()` in `builder.js` is the global function behind that list. It returns `{ blocks: string[], links: string[] }`, with the component labels and the `from → to` label pairs.
+
+The panel reads the component labels from `componentDefinitions` and the goals from the result. A new component, a new problem, or a new goal therefore needs no change to `panel.js`.
+
+The panel is collapsible and starts collapsed under 550 pixels of width. Its maximum height follows the space below the palette, so the two panels do not overlap.
 
 ## Port plan
 

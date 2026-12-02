@@ -25,7 +25,9 @@ registerProblem({
     fail: 'The design missed a goal. Read the goal list.'
   },
   check(design, result) {
-    const ttl = design.components.find(component => component.type === 'cache').settings.ttlSeconds;
+    const cache = design.components.find(component => component.type === 'cache');
+    if (!cache) return {};
+    const ttl = cache.settings.ttlSeconds;
     let fetched = -Infinity, databaseReads = 0, staleReplies = 0;
     for (const time of [0, 2, 4, 12]) {
       if (time >= fetched + ttl) { fetched = time; databaseReads += 1; }

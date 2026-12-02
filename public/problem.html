@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Build a small system and explore how it fetches a profile.">
+  <title>Level 1 · The request journey</title>
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./field.css">
+  <link rel="stylesheet" href="./builder.css">
+  <script src="./components.js" defer></script>
+  <script src="./experiments.js" defer></script>
+  <script src="./catalog.js" defer></script>
+  <script src="./builder.js" defer></script>
+</head>
+<body>
+  <main class="workspace" aria-labelledby="lesson-title">
+    <section class="builder" aria-label="Design workspace">
+      <a class="guide-back" href="./" aria-label="Return to all labs">← <span>All labs</span></a>
+      <div id="board" class="board" tabindex="0" role="group" aria-label="Design board" aria-describedby="board-help">
+        <svg id="connections" class="connections" role="group" aria-label="Connections"><defs><marker id="arrowhead" viewBox="0 0 8 6" refX="7" refY="3" markerWidth="8" markerHeight="6" orient="auto"><path d="M 1 1 L 7 3 L 1 5"></path></marker></defs><g id="connection-lines"></g></svg>
+      </div>
+
+      <p id="feedback" class="canvas-feedback" role="status" aria-live="polite" aria-atomic="true">Choose a block to begin.</p>
+
+      <details class="panel palette" id="palette" open>
+        <summary><span><span class="panel-icon" aria-hidden="true">✳</span> Components</span></summary>
+        <div class="panel-content">
+          <p class="panel-intro">Choose a block, then place it on the canvas.</p>
+          <div class="tray" id="tray" aria-label="Available blocks"></div>
+          <label class="setting" hidden><strong id="setting-label"></strong><input id="setting-value" type="number" step="1" required><small id="setting-help"></small></label>
+        </div>
+      </details>
+
+      <div class="toolbox" role="toolbar" aria-label="Design actions">
+        <button type="button" id="undo" aria-label="Undo last connection" title="Undo last connection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7 4 12l5 5M4 12h9a6 6 0 0 1 6 6"/></svg></button>
+        <button type="button" id="reset" aria-label="Reset board" title="Reset board"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 7v5h-5M19 12a7 7 0 1 0-2 5"/></svg></button>
+        <button type="button" id="remove-connection" hidden aria-label="Remove selected connection" title="Remove selected connection"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg><span>Remove connection</span></button>
+        <span class="tool-divider" aria-hidden="true"></span>
+        <button class="primary" id="deploy" type="button" title="Deploy design"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 5 11 7-11 7z"/></svg><span id="deploy-label">Deploy design</span></button>
+      </div>
+
+      <details class="panel lesson-panel" id="lesson-panel" open>
+        <summary><span><span class="panel-icon" aria-hidden="true">✦</span> Mission brief</span></summary>
+        <div class="panel-content">
+          <span class="eyebrow">Request paths</span>
+          <p id="problem-tags" class="panel-intro"></p><h1 id="lesson-title">A request’s journey</h1>
+          <p id="mission" class="panel-intro">Place a User, Server, and Database. Connect the request path, then deploy your design.</p>
+          <details class="controls-help"><summary>Canvas controls</summary><p id="board-help" class="hint">Choose a block, then click or tap the canvas to place it. With a keyboard, focus the canvas and press Enter or Space to place it. Drag a block or focus it and use arrow keys to move it. Drag an edge dot to another block, or activate a dot and then a destination block or dot. Press Escape to cancel. Connections are directed.</p></details>
+          <div class="design-feedback"><div class="link-summary"><strong>Connections</strong><ul id="link-list"><li>None yet.</li></ul></div></div>
+          <div class="status-card" id="status-card"><div class="status-top"><span class="status-label"><span class="status-dot" aria-hidden="true"></span> JOURNEY LOG</span><span id="step-count">READY</span></div><div class="error-heading" id="error-heading" hidden><span class="error-icon" aria-hidden="true">!</span><strong>Design needs changes</strong></div><p id="status" role="status" aria-live="polite" aria-atomic="true">Deploy a valid design to start the simulated request.</p><div id="result" class="result" hidden><span>PROFILE FOUND</span><strong>Ada Rivera</strong><span>Member since 2024</span><a class="continue" href="./">Continue to lab 02 →</a></div></div>
+        </div>
+      </details>
+    </section>
+  </main>
+</body>
+</html>

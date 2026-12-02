@@ -83,6 +83,15 @@ const componentDefinitions = {
       instances: { label: 'App pool size', kind: 'number', min: 1, max: 6, step: 1, default: 1, unit: 'servers' }
     },
     load: settings => ({ capacity: 300 * settings.instances, baseLatencyMs: 40 })
+  },
+  objectStore: {
+    label: 'Object store', description: 'Stores files and images',
+    icon: '<path d="M8 16 15 8h18l7 8v22H8zM8 16h32m-20 7h8"/><path d="M15 32h18"/>',
+    color: '#c5e5ee',
+    settings: {
+      writesPerSecond: { label: 'Storage write limit', kind: 'select', options: [2, 3], default: 2, unit: 'writes/s' }
+    },
+    load: settings => ({ capacity: settings.writesPerSecond, baseLatencyMs: 30 })
   }
 };
 

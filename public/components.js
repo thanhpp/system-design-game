@@ -92,6 +92,15 @@ const componentDefinitions = {
       writesPerSecond: { label: 'Storage write limit', kind: 'select', options: [2, 3], default: 2, unit: 'writes/s' }
     },
     load: settings => ({ capacity: settings.writesPerSecond, baseLatencyMs: 30 })
+  },
+  rateLimiter: {
+    label: 'Rate limiter', description: 'Refuses excess requests',
+    icon: '<path d="M7 9h34L28 25v12l-8 4V25zM16 15h16"/><circle cx="38" cy="33" r="6"/><path d="M35 33h6"/>',
+    color: '#ebd9a3',
+    settings: {
+      limitRps: { label: 'Admission limit', kind: 'select', options: [200, 240, 280, 320, 360], default: 320, unit: 'req/s' }
+    },
+    load: settings => ({ capacity: 600, baseLatencyMs: 3, forwardLimitRps: settings.limitRps, flags: { localResponseLabel: 'refused here' } })
   }
 };
 

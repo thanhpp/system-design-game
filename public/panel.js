@@ -117,7 +117,7 @@ function statusSystemSection(system, components) {
   const queued = components.reduce((sum, component) => sum + component.queue, 0);
   const rows = [
     ['Arrival', `${formatStatusRate(system.rpsIn)} req/s`],
-    ['Service', `${formatStatusRate(system.rpsCompleted)} req/s`]
+    ['Handled', `${formatStatusRate(system.rpsCompleted)} req/s`]
   ];
   if (queued > 0) rows.push(['Queued', `${formatStatusJobs(queued)} jobs`]);
   rows.push(['Service latency', `${formatStatusValue(system.latencyMs)} ms${statusQueueWait(system.drainSeconds)}`]);
@@ -171,7 +171,10 @@ function statusComponentRow(component) {
   load.append(bar, statusPanelNode('span', 'status-percent', formatStatusPercent(ratio)));
   load.append(statusPanelNode('span', 'status-served', `${formatStatusRate(component.servedRps)} / ${formatStatusRate(component.limitRps)} req/s`));
   if (component.queue > 0) load.append(statusPanelNode('span', 'status-queue', `${formatStatusJobs(component.queue)} queued`));
-  if (component.answeredRps > 0) load.append(statusPanelNode('span', 'status-note', `${formatStatusRate(component.answeredRps)} req/s answered here`));
+  if (component.answeredRps > 0) {
+    const response = component.flags.localResponseLabel || 'answered here';
+    load.append(statusPanelNode('span', 'status-note', `${formatStatusRate(component.answeredRps)} req/s ${response}`));
+  }
   item.append(top, load);
   const outcomes = component.flags && component.flags.sampleOutcomes;
   if (Array.isArray(outcomes) && outcomes.length) item.append(statusSampleLine(outcomes));

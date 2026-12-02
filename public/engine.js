@@ -7,7 +7,8 @@ function loadOf(component, traffic) {
     baseLatencyMs: load.baseLatencyMs,
     buffers: load.buffers === true,
     flags: load.flags || {},
-    forwardRatio: load.forwardRatio === undefined ? 1 : load.forwardRatio
+    forwardRatio: load.forwardRatio ?? 1,
+    forwardLimitRps: load.forwardLimitRps ?? Infinity
   };
 }
 
@@ -61,7 +62,6 @@ function trafficFor(load, incomingRps, downstreamCapacity, burstSeconds, deadlin
   return {
     limitRps: load.buffers ? downstreamCapacity : load.capacity,
     buffers: load.buffers,
-    answeredRps: servedRps * (1 - load.forwardRatio),
     utilization,
     servedRps,
     queue,
@@ -141,9 +141,11 @@ function evaluate(design, problem) {
     const incomingRps = graph.incoming.get(id).reduce((sum, link) => sum + linkRates.get(link), sourceIds.includes(id) ? sourceRps : 0);
     const outcome = trafficFor(load, incomingRps, downstreamCapacity.get(id), burstSeconds, deadlineSeconds);
     incomingRates.set(id, incomingRps);
-    results.set(id, { id, type: component.type, settings: component.settings || {}, flags: load.flags, ...outcome });
+    const forwardedRps = Math.min(outcome.servedRps * load.forwardRatio, load.forwardLimitRps);
+    const answeredRps = outcome.servedRps - forwardedRps;
+    results.set(id, { id, type: component.type, settings: component.settings || {}, flags: load.flags, answeredRps, ...outcome });
     const outLinks = graph.outgoing.get(id);
-    for (const link of outLinks) linkRates.set(link, outcome.servedRps * load.forwardRatio / outLinks.length);
+    for (const link of outLinks) linkRates.set(link, forwardedRps / outLinks.length);
   }
   const linked = new Set(graph.links.flatMap(link => [link.from, link.to]));
   const linkedResults = [...linked].map(id => results.get(id));
@@ -168,7 +170,7 @@ function evaluate(design, problem) {
   };
   system.rpsCompleted = [...linked].reduce((sum, id) => {
     const entry = results.get(id);
-    return sum + entry.answeredRps + (graph.outgoing.get(id).length === 0 ? entry.servedRps : 0);
+    return sum + (graph.outgoing.get(id).length === 0 ? entry.servedRps : entry.answeredRps);
   }, 0);
   for (const component of design.components) {
     const entry = results.get(component.id);

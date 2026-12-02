@@ -12,8 +12,8 @@ registerProblem({
   requiredLinks: [{ from: 'user', to: 'server' }, { from: 'server', to: 'database' }],
   traffic: { rps: 5 },
   goals: [
-    { id: 'latency', label: 'Response time', metric: 'system.latencyMs', max: 400 },
-    { id: 'load', label: 'Worst load', metric: 'system.worstUtilization', max: 1 }
+    { id: 'latency', label: 'Response time', metric: 'system.latencyMs', max: 400, unit: 'ms' },
+    { id: 'load', label: 'Worst load', metric: 'system.worstUtilization', max: 1, unit: '%' }
   ],
   steps: [
     { active: 'user', from: 'user', to: 'server', text: 'The browser sends a request to the server for a profile.' },

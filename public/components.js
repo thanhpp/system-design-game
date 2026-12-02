@@ -1,4 +1,18 @@
 // Original artwork shared by individual system component blocks.
+function cacheReadReplay(ttlSeconds, traffic) {
+  const sample = traffic && traffic.sampleReads;
+  const times = sample ? sample.timesSeconds : [];
+  const changeAt = sample ? sample.changeAtSeconds : Infinity;
+  let fetchedAt = -Infinity;
+  let misses = 0;
+  let staleReplies = 0;
+  for (const time of times) {
+    if (time >= fetchedAt + ttlSeconds) { fetchedAt = time; misses += 1; }
+    if (time >= changeAt && fetchedAt < changeAt) staleReplies += 1;
+  }
+  return { reads: times.length, misses, staleReplies, missRatio: times.length ? misses / times.length : 1 };
+}
+
 const componentDefinitions = {
   user: {
     label: 'User', description: 'The browser',
@@ -28,7 +42,7 @@ const componentDefinitions = {
     settings: {
       ttlSeconds: { label: 'Cache lifetime', kind: 'select', options: [0, 2, 5, 10, 30, 60], default: 0, unit: 's' }
     },
-    load: settings => ({ capacity: 100, baseLatencyMs: 10, flags: {}, forwardRatio: 1 / (1 + settings.ttlSeconds) })
+    load: (settings, traffic) => ({ capacity: 100, baseLatencyMs: 10, flags: {}, forwardRatio: cacheReadReplay(settings.ttlSeconds, traffic).missRatio })
   },
   queue: {
     label: 'Queue', description: 'Waiting jobs',

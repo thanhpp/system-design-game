@@ -1,18 +1,20 @@
+const secondReadTraffic = { rps: 4, sampleReads: { timesSeconds: [0, 2, 4, 12], changeAtSeconds: 8 } };
+
 registerProblem({
   id: 'second-read', title: 'The second read', icon: 'cache',
   tags: ['Caching', 'Storage'], summary: 'Reuse a profile without keeping an old copy.',
   section: 'Capacity and performance', order: 2,
   lesson: {
     brief: 'Four readers request a profile at 0, 2, 4, and 12 seconds. The profile changes at 8 seconds.',
-    task: 'Place a Server, Cache, and Database. Choose a cache lifetime. Return no stale profile with at most two database reads.'
+    task: 'Place a Server, Cache, and Database. Choose a cache lifetime. Return no stale profile with at most two database reads per second.'
   },
   components: { allowed: ['server', 'cache', 'database'], start: ['server'] },
   settings: [{ type: 'cache', id: 'ttlSeconds', options: [0, 2, 5, 10, 30, 60] }],
   requiredLinks: [{ from: 'server', to: 'cache' }, { from: 'cache', to: 'database' }],
-  traffic: { rps: 4 },
+  traffic: secondReadTraffic,
   goals: [
-    { id: 'reads', label: 'Database reads', metric: 'metrics.databaseReads', max: 2 },
-    { id: 'stale', label: 'Stale replies', metric: 'metrics.staleReplies', max: 0 }
+    { id: 'reads', label: 'Database reads', metric: 'metrics.databaseRps', max: 2, unit: 'req/s' },
+    { id: 'stale', label: 'Stale replies', metric: 'metrics.staleReplies', max: 0, unit: 'replies' }
   ],
   steps: [
     { active: 'server', from: 'server', to: 'cache', text: 'The server checks the cache.' },
@@ -26,13 +28,9 @@ registerProblem({
   },
   check(design, result) {
     const cache = design.components.find(component => component.type === 'cache');
-    if (!cache) return {};
-    const ttl = cache.settings.ttlSeconds;
-    let fetched = -Infinity, databaseReads = 0, staleReplies = 0;
-    for (const time of [0, 2, 4, 12]) {
-      if (time >= fetched + ttl) { fetched = time; databaseReads += 1; }
-      if (time >= 8 && fetched < 8) staleReplies += 1;
-    }
-    return { metrics: { databaseReads, staleReplies } };
+    const database = result.components.find(component => component.type === 'database');
+    if (!cache || !database) return {};
+    const replay = cacheReadReplay(cache.settings.ttlSeconds, secondReadTraffic);
+    return { metrics: { databaseRps: database.servedRps, staleReplies: replay.staleReplies } };
   }
 });

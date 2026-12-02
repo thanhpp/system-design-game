@@ -1,7 +1,7 @@
 const statusOrder = ['idle', 'healthy', 'strained', 'overloaded'];
 
-function loadOf(component) {
-  const load = componentDefinitions[component.type].load(component.settings || {});
+function loadOf(component, traffic) {
+  const load = componentDefinitions[component.type].load(component.settings || {}, traffic);
   return {
     capacity: load.capacity,
     baseLatencyMs: load.baseLatencyMs,
@@ -33,11 +33,20 @@ function orderedGraph(design) {
   return { byId, links, incoming, outgoing, order };
 }
 
-function statusFor(buffers, servedRps, utilization, queue, downstreamCapacity, deadlineSeconds) {
-  if (servedRps === 0) {
-    if (!buffers || queue === 0) return 'idle';
-    return queue / downstreamCapacity <= deadlineSeconds ? 'healthy' : 'strained';
-  }
+function drainSecondsFor(queue, downstreamCapacity) {
+  if (queue <= 0) return 0;
+  return downstreamCapacity === 0 ? Infinity : queue / downstreamCapacity;
+}
+
+function backlogRatioFor(drainSeconds, deadlineSeconds) {
+  if (drainSeconds === 0) return 0;
+  if (!Number.isFinite(deadlineSeconds)) return Number.isFinite(drainSeconds) ? 0 : Infinity;
+  return drainSeconds / deadlineSeconds;
+}
+
+function statusFor(buffers, servedRps, utilization, backlogRatio) {
+  if (buffers && backlogRatio > 0) return backlogRatio <= 1 ? 'healthy' : 'strained';
+  if (servedRps === 0) return 'idle';
   if (utilization > 1) return 'overloaded';
   return utilization >= 0.7 ? 'strained' : 'healthy';
 }
@@ -46,19 +55,26 @@ function trafficFor(load, incomingRps, downstreamCapacity, burstSeconds, deadlin
   const utilization = load.buffers ? 0 : incomingRps / load.capacity;
   const servedRps = load.buffers ? Math.min(incomingRps, downstreamCapacity) : Math.min(incomingRps, load.capacity);
   const queue = load.buffers ? Math.max(0, incomingRps - downstreamCapacity) * burstSeconds : 0;
+  const drainSeconds = drainSecondsFor(queue, downstreamCapacity);
+  const backlogRatio = backlogRatioFor(drainSeconds, deadlineSeconds);
   return {
+    limitRps: load.buffers ? downstreamCapacity : load.capacity,
+    buffers: load.buffers,
+    answeredRps: servedRps * (1 - load.forwardRatio),
     utilization,
     servedRps,
     queue,
+    drainSeconds,
+    backlogRatio,
     latencyMs: load.baseLatencyMs * (1 + utilization),
-    status: statusFor(load.buffers, servedRps, utilization, queue, downstreamCapacity, deadlineSeconds)
+    status: statusFor(load.buffers, servedRps, utilization, backlogRatio)
   };
 }
 
 function cycleResult(peakRps) {
   return {
     components: [],
-    system: { rpsIn: peakRps, rpsServed: 0, latencyMs: 0, worstUtilization: 0, drainSeconds: 0, status: 'idle' },
+    system: { rpsIn: peakRps, rpsServed: 0, latencyMs: 0, worstUtilization: 0, drainSeconds: 0, status: 'invalid' },
     metrics: {},
     goals: [],
     pass: false,
@@ -75,16 +91,26 @@ function readGoalMetric(path, result) {
   return component ? component[parts[2]] : undefined;
 }
 
+function goalText(goal, value) {
+  if (!Number.isFinite(value)) return '∞';
+  const scaled = goal.unit === '%' ? value * 100 : value;
+  const rounded = Math.round(scaled * 10) / 10;
+  if (goal.unit === '%') return `${rounded}%`;
+  return goal.unit ? `${rounded} ${goal.unit}` : String(rounded);
+}
+
 function goalMessage(goal, actual, target) {
   if (actual === undefined) return `${goal.label} needs ${goal.metric}, which the result does not hold.`;
-  return `${goal.label} is ${Math.round(actual * 10) / 10}; the target is ${target}.`;
+  return `${goal.label} is ${goalText(goal, actual)}; the target is ${target}.`;
 }
 
 function evaluateGoal(goal, result) {
-  const actual = readGoalMetric(goal.metric, result);
-  const target = goal.max === undefined ? `≥ ${goal.min}` : `≤ ${goal.max}`;
-  const pass = actual !== undefined && (goal.max === undefined || actual <= goal.max) && (goal.min === undefined || actual >= goal.min);
-  return { id: goal.id, label: goal.label, pass, actual, target, message: pass ? '' : goalMessage(goal, actual, target) };
+  const measured = readGoalMetric(goal.metric, result);
+  const limit = goal.max === undefined ? goal.min : goal.max;
+  const target = `${goal.max === undefined ? '≥' : '≤'} ${goalText(goal, limit)}`;
+  const pass = measured !== undefined && (goal.max === undefined || measured <= goal.max) && (goal.min === undefined || measured >= goal.min);
+  const actual = measured === undefined ? undefined : measured * (goal.unit === '%' ? 100 : 1);
+  return { id: goal.id, label: goal.label, pass, actual, target, message: pass ? '' : goalMessage(goal, measured, target), unit: goal.unit || '' };
 }
 
 function evaluate(design, problem) {
@@ -94,7 +120,7 @@ function evaluate(design, problem) {
   const deadlineSeconds = traffic.deadlineSeconds === undefined ? Infinity : traffic.deadlineSeconds;
   const graph = orderedGraph(design);
   if (graph.order.length < design.components.length) return cycleResult(peakRps);
-  const loads = new Map(design.components.map(component => [component.id, loadOf(component)]));
+  const loads = new Map(design.components.map(component => [component.id, loadOf(component, traffic)]));
   const downstreamCapacity = new Map(design.components.map(component => {
     const targets = new Set(graph.outgoing.get(component.id).map(link => link.to));
     return [component.id, [...targets].reduce((sum, id) => sum + loads.get(id).capacity, 0)];
@@ -104,12 +130,14 @@ function evaluate(design, problem) {
     .map(component => component.id);
   const sourceRps = sourceIds.length ? peakRps / sourceIds.length : 0;
   const linkRates = new Map();
+  const incomingRates = new Map();
   const results = new Map();
   for (const id of graph.order) {
     const component = graph.byId.get(id);
     const load = loads.get(id);
     const incomingRps = graph.incoming.get(id).reduce((sum, link) => sum + linkRates.get(link), sourceIds.includes(id) ? sourceRps : 0);
     const outcome = trafficFor(load, incomingRps, downstreamCapacity.get(id), burstSeconds, deadlineSeconds);
+    incomingRates.set(id, incomingRps);
     results.set(id, { id, type: component.type, settings: component.settings || {}, ...outcome });
     const outLinks = graph.outgoing.get(id);
     for (const link of outLinks) linkRates.set(link, outcome.servedRps * load.forwardRatio / outLinks.length);
@@ -121,11 +149,14 @@ function evaluate(design, problem) {
     const previous = graph.incoming.get(id).reduce((max, link) => Math.max(max, pathLatency.get(link.from)), 0);
     pathLatency.set(id, previous + results.get(id).latencyMs);
   }
-  const sinks = design.components.filter(component => graph.outgoing.get(component.id).length === 0);
-  const linkedSinks = sinks.filter(component => linked.has(component.id));
+  const droppedRps = [...linked].reduce((sum, id) => {
+    if (loads.get(id).buffers) return sum;
+    return sum + Math.max(0, incomingRates.get(id) - results.get(id).servedRps);
+  }, 0);
+  const linkedSinks = design.components.filter(component => graph.outgoing.get(component.id).length === 0 && linked.has(component.id));
   const system = {
     rpsIn: peakRps,
-    rpsServed: sinks.reduce((sum, component) => sum + results.get(component.id).servedRps, 0),
+    rpsServed: Math.max(0, peakRps - droppedRps),
     latencyMs: linkedSinks.length ? Math.max(...linkedSinks.map(component => pathLatency.get(component.id))) : 0,
     worstUtilization: linkedResults.length ? Math.max(...linkedResults.map(entry => entry.utilization)) : 0,
     drainSeconds: 0,
@@ -133,9 +164,7 @@ function evaluate(design, problem) {
   };
   for (const component of design.components) {
     const entry = results.get(component.id);
-    if (!loads.get(component.id).buffers || entry.queue <= 0) continue;
-    const capacity = downstreamCapacity.get(component.id);
-    system.drainSeconds = Math.max(system.drainSeconds, capacity === 0 ? Infinity : entry.queue / capacity);
+    if (loads.get(component.id).buffers) system.drainSeconds = Math.max(system.drainSeconds, entry.drainSeconds);
   }
   const result = {
     components: design.components.map(component => results.get(component.id)),

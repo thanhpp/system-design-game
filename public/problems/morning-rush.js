@@ -10,7 +10,7 @@ registerProblem({
   settings: [{ type: 'worker', id: 'instances', min: 1, max: 2 }],
   requiredLinks: [{ from: 'server', to: 'queue' }, { from: 'queue', to: 'worker' }],
   traffic: { rps: 1, burst: { rps: 12, seconds: 1 }, deadlineSeconds: 12 },
-  goals: [{ id: 'drain', label: 'Drain before the deadline', metric: 'system.drainSeconds', max: 12 }],
+  goals: [{ id: 'drain', label: 'Drain before the deadline', metric: 'system.drainSeconds', max: 12, unit: 's' }],
   steps: [
     { active: 'server', from: 'server', to: 'queue', text: 'The server adds the burst to the queue.' },
     { active: 'queue', from: 'queue', to: 'worker', text: 'The queue holds the jobs that the workers cannot take yet.' },

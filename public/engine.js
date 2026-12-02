@@ -6,6 +6,7 @@ function loadOf(component, traffic) {
     capacity: load.capacity,
     baseLatencyMs: load.baseLatencyMs,
     buffers: load.buffers === true,
+    flags: load.flags || {},
     forwardRatio: load.forwardRatio === undefined ? 1 : load.forwardRatio
   };
 }
@@ -74,11 +75,11 @@ function trafficFor(load, incomingRps, downstreamCapacity, burstSeconds, deadlin
 function cycleResult(peakRps) {
   return {
     components: [],
-    system: { rpsIn: peakRps, rpsServed: 0, latencyMs: 0, worstUtilization: 0, drainSeconds: 0, status: 'invalid' },
+    system: { rpsIn: peakRps, rpsServed: 0, rpsCompleted: 0, latencyMs: 0, worstUtilization: 0, drainSeconds: 0, status: 'invalid' },
     metrics: {},
     goals: [],
     pass: false,
-    messages: ['The connections form a cycle. Remove one connection in the loop and deploy again.']
+    messages: ['Design invalid: the connections form a cycle. Remove one connection in the loop and deploy again.']
   };
 }
 
@@ -92,25 +93,27 @@ function readGoalMetric(path, result) {
 }
 
 function goalText(goal, value) {
-  if (!Number.isFinite(value)) return '∞';
+  if (!Number.isFinite(value)) return 'no limit';
   const scaled = goal.unit === '%' ? value * 100 : value;
   const rounded = Math.round(scaled * 10) / 10;
   if (goal.unit === '%') return `${rounded}%`;
-  return goal.unit ? `${rounded} ${goal.unit}` : String(rounded);
+  if (!goal.unit) return String(rounded);
+  return `${rounded} ${goal.unit === 'replies' && rounded === 1 ? 'reply' : goal.unit}`;
 }
 
 function goalMessage(goal, actual, target) {
   if (actual === undefined) return `${goal.label} needs ${goal.metric}, which the result does not hold.`;
-  return `${goal.label} is ${goalText(goal, actual)}; the target is ${target}.`;
+  return `${goal.label}: ${goalText(goal, actual)}; the target is ${target}.`;
 }
 
 function evaluateGoal(goal, result) {
   const measured = readGoalMetric(goal.metric, result);
+  const total = goal.totalFrom ? readGoalMetric(goal.totalFrom, result) : undefined;
   const limit = goal.max === undefined ? goal.min : goal.max;
   const target = `${goal.max === undefined ? '≥' : '≤'} ${goalText(goal, limit)}`;
   const pass = measured !== undefined && (goal.max === undefined || measured <= goal.max) && (goal.min === undefined || measured >= goal.min);
   const actual = measured === undefined ? undefined : measured * (goal.unit === '%' ? 100 : 1);
-  return { id: goal.id, label: goal.label, pass, actual, target, message: pass ? '' : goalMessage(goal, measured, target), unit: goal.unit || '' };
+  return { id: goal.id, label: goal.label, pass, actual, target, message: pass ? '' : goalMessage(goal, measured, target), unit: goal.unit || '', total: total === undefined ? null : total };
 }
 
 function evaluate(design, problem) {
@@ -138,7 +141,7 @@ function evaluate(design, problem) {
     const incomingRps = graph.incoming.get(id).reduce((sum, link) => sum + linkRates.get(link), sourceIds.includes(id) ? sourceRps : 0);
     const outcome = trafficFor(load, incomingRps, downstreamCapacity.get(id), burstSeconds, deadlineSeconds);
     incomingRates.set(id, incomingRps);
-    results.set(id, { id, type: component.type, settings: component.settings || {}, ...outcome });
+    results.set(id, { id, type: component.type, settings: component.settings || {}, flags: load.flags, ...outcome });
     const outLinks = graph.outgoing.get(id);
     for (const link of outLinks) linkRates.set(link, outcome.servedRps * load.forwardRatio / outLinks.length);
   }
@@ -157,11 +160,16 @@ function evaluate(design, problem) {
   const system = {
     rpsIn: peakRps,
     rpsServed: Math.max(0, peakRps - droppedRps),
+    rpsCompleted: 0,
     latencyMs: linkedSinks.length ? Math.max(...linkedSinks.map(component => pathLatency.get(component.id))) : 0,
     worstUtilization: linkedResults.length ? Math.max(...linkedResults.map(entry => entry.utilization)) : 0,
     drainSeconds: 0,
     status: linkedResults.reduce((highest, entry) => statusOrder.indexOf(entry.status) > statusOrder.indexOf(highest) ? entry.status : highest, 'idle')
   };
+  system.rpsCompleted = [...linked].reduce((sum, id) => {
+    const entry = results.get(id);
+    return sum + entry.answeredRps + (graph.outgoing.get(id).length === 0 ? entry.servedRps : 0);
+  }, 0);
   for (const component of design.components) {
     const entry = results.get(component.id);
     if (loads.get(component.id).buffers) system.drainSeconds = Math.max(system.drainSeconds, entry.drainSeconds);

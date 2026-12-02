@@ -18,6 +18,6 @@ registerProblem({
   ],
   resultText: {
     pass: 'Two workers drain the burst before the deadline.',
-    fail: 'The queue needs more time than the deadline allows. Add a worker.'
+    fail: 'The design did not pass the checks.'
   }
 });

@@ -23,6 +23,15 @@ registerProblem({
   ],
   resultText: {
     pass: 'The browser received the sample profile. Journey complete!',
-    fail: 'The design missed a goal. Read the goal list.'
+    fail: 'The design did not pass the checks.'
+  },
+  check(design) {
+    const directRead = design.links.some(link => {
+      const from = design.components.find(component => component.id === link.from);
+      const to = design.components.find(component => component.id === link.to);
+      return from && to && from.type === 'user' && to.type === 'database';
+    });
+    if (!directRead) return {};
+    return { pass: false, messages: [`The browser reads the database through the server. Remove the direct ${componentDefinitions.user.label} → ${componentDefinitions.database.label} connection.`] };
   }
 });

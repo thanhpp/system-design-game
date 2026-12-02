@@ -6,11 +6,14 @@ function cacheReadReplay(ttlSeconds, traffic) {
   let fetchedAt = -Infinity;
   let misses = 0;
   let staleReplies = 0;
+  const outcomes = [];
   for (const time of times) {
-    if (time >= fetchedAt + ttlSeconds) { fetchedAt = time; misses += 1; }
+    const miss = time >= fetchedAt + ttlSeconds;
+    if (miss) { fetchedAt = time; misses += 1; }
+    outcomes.push(miss ? 'miss' : 'hit');
     if (time >= changeAt && fetchedAt < changeAt) staleReplies += 1;
   }
-  return { reads: times.length, misses, staleReplies, missRatio: times.length ? misses / times.length : 1 };
+  return { reads: times.length, misses, staleReplies, missRatio: times.length ? misses / times.length : 1, outcomes };
 }
 
 const componentDefinitions = {
@@ -38,23 +41,26 @@ const componentDefinitions = {
   cache: {
     label: 'Cache', description: 'Recent results',
     icon: '<path d="M27 5 12 27h11l-2 16 16-25H25z"/>',
-    color: '#f8dfac',
+    color: '#f2c6cf',
     settings: {
       ttlSeconds: { label: 'Cache lifetime', kind: 'select', options: [0, 2, 5, 10, 30, 60], default: 0, unit: 's' }
     },
-    load: (settings, traffic) => ({ capacity: 100, baseLatencyMs: 10, flags: {}, forwardRatio: cacheReadReplay(settings.ttlSeconds, traffic).missRatio })
+    load: (settings, traffic) => {
+      const replay = cacheReadReplay(settings.ttlSeconds, traffic);
+      return { capacity: 100, baseLatencyMs: 10, flags: { sampleOutcomes: replay.outcomes }, forwardRatio: replay.missRatio };
+    }
   },
   queue: {
     label: 'Queue', description: 'Waiting jobs',
     icon: '<rect x="7" y="8" width="34" height="8" rx="3"/><rect x="7" y="20" width="27" height="8" rx="3"/><rect x="7" y="32" width="20" height="8" rx="3"/>',
-    color: '#e5dff2',
+    color: '#d9cff2',
     settings: {},
     load: () => ({ capacity: Infinity, baseLatencyMs: 5, flags: {}, buffers: true })
   },
   worker: {
     label: 'Worker', description: 'Background jobs',
     icon: '<rect x="12" y="12" width="24" height="24" rx="4"/><path d="M20 6v6m8-6v6m-8 24v6m8-6v6M6 20h6m-6 8h6m24-8h6m-6 8h6m-21-7 8 4-8 4z"/>',
-    color: '#e5dff2',
+    color: '#bfe0d5',
     settings: {
       instances: { label: 'Worker instances', kind: 'number', min: 1, max: 6, step: 1, default: 1, unit: 'workers' }
     },

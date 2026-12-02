@@ -13,3 +13,5 @@ The [OKF v0.2 study wiki](gonnacrash-wiki/index.md) is study material, not game 
 # Artwork
 
 Use original stylized component blocks with slight 3D depth, a clear icon per block, and readable labels. Use the [Designed to Scale lesson](https://designedtoscale.app/#/request-lifecycle/4) as a visual reference, not as a source of assets. Do not copy its assets.
+
+Author components and problems as [docs/authoring.md](docs/authoring.md) describes.

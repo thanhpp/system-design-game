@@ -1,64 +1,31 @@
 const problemId = new URLSearchParams(location.search).get('id');
 const builderProblem = problems.find(problem => problem.id === problemId);
-if (!builderProblem) {
-  document.querySelector('main').innerHTML = '<p>Problem not found. <a href="./">Return to the field guide</a>.</p>';
-} else {
-const scenario = builderProblem.experiment;
-const setting = scenario?.setting;
-const settingPanel = document.querySelector('.setting');
-let settingInput = document.querySelector('#setting-value');
-document.title = `${builderProblem.title} · System Design Lab`;
-if (scenario) {
-  document.querySelector('#mission').textContent = scenario.brief + ` Place the components. Connect the path and configure the ${componentDefinitions[setting.type].label} before deployment.`;
-  settingPanel.hidden = Boolean(setting.options);
-  document.querySelector('#setting-label').textContent = setting.label;
-  if (setting.options) {
-    const select = document.createElement('select');
-    select.id = settingInput.id;
-    select.required = true;
-    for (const value of setting.options) select.add(new Option(String(value), String(value)));
-    settingInput.replaceWith(select);
-    settingInput = select;
-  } else {
-    settingInput.min = setting.min;
-    settingInput.max = setting.max;
-  }
-  settingInput.value = setting.initial;
-  document.querySelector('#setting-help').textContent = setting.options ? 'Deploy the design to check this setting.' : `Place the ${componentDefinitions[setting.type].label} to edit this value (${setting.min}–${setting.max}).`;
-  document.querySelectorAll('#result > :not(a)').forEach(node => node.remove());
-  settingInput.addEventListener(setting.options ? 'change' : 'input', resetJourney);
-}
-const navigation = problemNavigation(builderProblem);
-document.querySelector('.lesson-panel .eyebrow').textContent = navigation.heading;
-document.querySelector('#problem-tags').textContent = builderProblem.tags.join(' · ');
-document.querySelector('#lesson-title').textContent = builderProblem.title;
-const continueLink = document.querySelector('.continue');
-continueLink.href = navigation.href;
-continueLink.textContent = navigation.label + ' →';
 const board = document.querySelector('#board');
 const tray = document.querySelector('#tray');
 const lines = document.querySelector('#connection-lines');
 const linkList = document.querySelector('#link-list');
 const feedback = document.querySelector('#feedback');
 const deployButton = document.querySelector('#deploy');
-const removeConnectionButton = document.querySelector('#remove-connection');
 const deployLabel = document.querySelector('#deploy-label');
+const removeConnectionButton = document.querySelector('#remove-connection');
 const palette = document.querySelector('#palette');
 const lessonPanel = document.querySelector('#lesson-panel');
-const narrowScreen = window.matchMedia('(max-width: 700px)');
-if (narrowScreen.matches) { palette.open = false; lessonPanel.open = false; }
-palette.addEventListener('toggle', () => { if (narrowScreen.matches && palette.open) lessonPanel.open = false; });
-lessonPanel.addEventListener('toggle', () => { if (narrowScreen.matches && lessonPanel.open) palette.open = false; });
+const settingsPanel = document.querySelector('#settings');
 const status = document.querySelector('#status');
 const statusCard = document.querySelector('#status-card');
 const errorHeading = document.querySelector('#error-heading');
 const count = document.querySelector('#step-count');
 const result = document.querySelector('#result');
-const types = scenario?.path ?? ['user', 'server', 'database'];
+const narrowScreen = window.matchMedia('(max-width: 700px)');
+const types = builderProblem ? builderProblem.components.allowed : [];
+const requiredLinks = builderProblem ? builderProblem.requiredLinks : [];
+const stepDurationMs = 1800;
+const readyText = 'Deploy a valid design to run the checks.';
 const edges = ['top', 'right', 'bottom', 'left'];
 const normals = { top: [0, -1], right: [1, 0], bottom: [0, 1], left: [-1, 0] };
 const positions = {};
 const links = [];
+const settingRecords = new Map();
 let selected = null;
 let source = null;
 let running = false;
@@ -70,16 +37,208 @@ let activeLink = null;
 let pulseLink = null;
 let selectedLink = null;
 let pulseTimer = null;
+let continueLink = null;
 
-const label = type => componentDefinitions[type].label;
-const say = message => { feedback.textContent = message; };
-const clamp = value => Math.max(0, Math.min(1, value));
-const blockFor = type => board.querySelector(`.placed[data-type="${type}"]`);
+function label(type) { return componentDefinitions[type].label; }
+
+function say(message) { feedback.textContent = message; }
+
+function clamp(value) { return Math.max(0, Math.min(1, value)); }
+
+function blockFor(type) { return board.querySelector(`.placed[data-type="${type}"]`); }
+
+function startBuilder() {
+  document.title = `${builderProblem.title} · System Design Lab`;
+  renderHeader();
+  renderSettings();
+  updateTray();
+  updateLinks();
+  placeStartComponents();
+  wirePanels();
+  wireBoard();
+  wireActions();
+  status.textContent = readyText;
+  reevaluateDesign();
+}
+
+function showMissingProblem() {
+  document.querySelector('main').innerHTML = '<p>Problem not found. <a href="./">Return to the field guide</a>.</p>';
+}
+
+function renderHeader() {
+  const navigation = problemNavigation(builderProblem);
+  document.querySelector('.lesson-panel .eyebrow').textContent = navigation.heading;
+  document.querySelector('#problem-tags').textContent = builderProblem.tags.join(' · ');
+  document.querySelector('#lesson-title').textContent = builderProblem.title;
+  document.querySelector('#mission').textContent = `${builderProblem.lesson.brief} ${builderProblem.lesson.task}`;
+  continueLink = document.createElement('a');
+  continueLink.className = 'continue';
+  continueLink.href = navigation.href;
+  continueLink.textContent = `${navigation.label} →`;
+}
+
+function settingKey(entry) { return `${entry.type}.${entry.id}`; }
+
+function definitionOf(entry) { return componentDefinitions[entry.type].settings[entry.id]; }
+
+function rangeOf(entry, definition) {
+  return {
+    min: entry.min === undefined ? definition.min : entry.min,
+    max: entry.max === undefined ? definition.max : entry.max
+  };
+}
+
+function optionsOf(entry, definition) {
+  return entry.options === undefined ? definition.options : entry.options;
+}
+
+function startValueOf(entry, definition) {
+  if (entry.value !== undefined) return entry.value;
+  const options = optionsOf(entry, definition);
+  const { min, max } = rangeOf(entry, definition);
+  const fits = value => options ? options.includes(value) : value >= min && value <= max;
+  if (entry.default !== undefined && fits(entry.default)) return entry.default;
+  if (definition.default !== undefined && fits(definition.default)) return definition.default;
+  return options ? options[0] : min;
+}
+
+function renderSettings() {
+  settingsPanel.replaceChildren();
+  for (const entry of builderProblem.settings || []) {
+    const definition = definitionOf(entry);
+    const start = startValueOf(entry, definition);
+    const input = entry.value === undefined ? createSettingInput(entry, definition, start) : null;
+    const record = { entry, definition, start, input };
+    settingRecords.set(settingKey(entry), record);
+    if (input) settingsPanel.append(settingRow(record));
+  }
+  updateSettingStates();
+}
+
+function createSettingInput(entry, definition, start) {
+  const input = document.createElement(definition.kind === 'select' ? 'select' : 'input');
+  input.className = 'setting-control';
+  if (definition.kind === 'select') {
+    for (const option of optionsOf(entry, definition)) input.add(new Option(String(option), String(option)));
+    input.addEventListener('change', onSettingChange);
+  } else {
+    const { min, max } = rangeOf(entry, definition);
+    input.type = 'number';
+    input.step = String(definition.step === undefined ? 1 : definition.step);
+    input.min = String(min);
+    input.max = String(max);
+    input.required = true;
+    input.addEventListener('input', onSettingChange);
+  }
+  input.value = String(start);
+  return input;
+}
+
+function settingRow(record) {
+  const row = document.createElement('label');
+  row.className = 'setting';
+  const name = document.createElement('strong');
+  name.textContent = record.definition.unit ? `${record.definition.label} (${record.definition.unit})` : record.definition.label;
+  row.append(name, record.input);
+  if (record.definition.kind === 'number') {
+    const { min, max } = rangeOf(record.entry, record.definition);
+    const hint = document.createElement('small');
+    hint.textContent = `${min} to ${max}`;
+    row.append(hint);
+  }
+  return row;
+}
+
+function updateSettingStates() {
+  for (const record of settingRecords.values()) {
+    if (record.input) record.input.disabled = !positions[record.entry.type];
+  }
+}
+
+function onSettingChange() {
+  resetRun();
+  reevaluateDesign();
+}
+
+function controlValue(record) {
+  if (!record.input) return record.start;
+  const value = Number(record.input.value);
+  return record.input.validity.valid ? value : record.start;
+}
+
+function settingValuesOf(type) {
+  const values = {};
+  for (const [id, definition] of Object.entries(componentDefinitions[type].settings)) values[id] = definition.default;
+  for (const record of settingRecords.values()) {
+    if (record.entry.type === type) values[record.entry.id] = controlValue(record);
+  }
+  return values;
+}
+
+function designSnapshot() {
+  return {
+    components: types.filter(type => positions[type]).map(type => ({ id: type, type, settings: settingValuesOf(type) })),
+    links: links.map(link => ({ from: link.from, to: link.to })),
+    traffic: builderProblem.traffic
+  };
+}
+
+function reevaluateDesign() {
+  const outcome = validateDesign() ? null : evaluate(designSnapshot(), builderProblem);
+  window.lastDesignResult = outcome;
+  document.dispatchEvent(new CustomEvent('design-evaluated', { detail: outcome }));
+  return outcome;
+}
+
+function placeStartComponents() {
+  const startTypes = builderProblem.components.start || [];
+  startTypes.forEach((type, index) => {
+    const x = board.clientWidth * (index + 1) / (startTypes.length + 1);
+    place(type, x, board.clientHeight * 0.34);
+  });
+}
+
+function resetRun() {
+  runVersion += 1;
+  window.clearTimeout(timer);
+  running = false;
+  deployButton.setAttribute('aria-disabled', 'false');
+  deployLabel.textContent = 'Deploy design';
+  result.hidden = true;
+  count.textContent = 'READY';
+  statusCard.classList.remove('has-error');
+  errorHeading.hidden = true;
+  status.textContent = readyText;
+  highlight();
+}
+
+function resetSettings() {
+  for (const record of settingRecords.values()) {
+    if (record.input) record.input.value = String(record.start);
+  }
+  updateSettingStates();
+}
+
+function resetBoard() {
+  resetRun();
+  for (const type of Object.keys(positions)) delete positions[type];
+  links.length = 0;
+  clearConnectionSelection();
+  selected = null;
+  cancelConnection();
+  drag = null;
+  board.querySelectorAll('.placed').forEach(block => block.remove());
+  resetSettings();
+  updateTray();
+  placeStartComponents();
+  updateLinks();
+  reevaluateDesign();
+  say('Board reset. Choose a block to begin.');
+}
 
 function updateTray() {
-  if (setting) settingInput.disabled = !positions[setting.type];
   tray.replaceChildren();
-  types.forEach(type => {
+  for (const type of types) {
     const button = document.createElement('button');
     button.type = 'button';
     button.dataset.type = type;
@@ -87,17 +246,19 @@ function updateTray() {
     button.append(createComponent(type));
     button.disabled = Boolean(positions[type]);
     button.setAttribute('aria-pressed', String(selected === type));
-    button.addEventListener('click', () => {
-      if (running) return;
-      selected = type;
-      cancelConnection();
-      updateTray();
-      if (narrowScreen.matches) { palette.open = false; board.focus(); }
-      else tray.querySelector(`[data-type="${type}"]`).focus();
-      say(`${label(type)} selected. Choose a place on the board.`);
-    });
+    button.addEventListener('click', () => selectType(type));
     tray.append(button);
-  });
+  }
+}
+
+function selectType(type) {
+  if (running) return;
+  selected = type;
+  cancelConnection();
+  updateTray();
+  if (narrowScreen.matches) { palette.open = false; board.focus(); }
+  else tray.querySelector(`[data-type="${type}"]`).focus();
+  say(`${label(type)} selected. Choose a place on the board.`);
 }
 
 function updateMode(destination = null) {
@@ -127,6 +288,7 @@ function edgePoint(block, edge) {
   const x = block.offsetLeft, y = block.offsetTop, w = block.offsetWidth, h = block.offsetHeight;
   return { top: { x: x + w / 2, y }, right: { x: x + w, y: y + h / 2 }, bottom: { x: x + w / 2, y: y + h }, left: { x, y: y + h / 2 } }[edge];
 }
+
 function nearestEdge(block, point) {
   return edges.reduce((best, edge) => {
     const p = edgePoint(block, edge);
@@ -134,11 +296,13 @@ function nearestEdge(block, point) {
     return distance < best.distance ? { edge, distance } : best;
   }, { edge: 'top', distance: Infinity }).edge;
 }
+
 function curve(a, b, fromEdge, toEdge) {
   const distance = Math.max(35, Math.min(140, Math.hypot(b.x - a.x, b.y - a.y) * 0.45));
   const from = normals[fromEdge], to = normals[toEdge];
   return `M ${a.x} ${a.y} C ${a.x + from[0] * distance} ${a.y + from[1] * distance}, ${b.x + to[0] * distance} ${b.y + to[1] * distance}, ${b.x} ${b.y}`;
 }
+
 function addPath(a, b, fromEdge, toEdge, className, link) {
   const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   path.setAttribute('d', curve(a, b, fromEdge, toEdge));
@@ -146,6 +310,7 @@ function addPath(a, b, fromEdge, toEdge, className, link) {
   if (link) { path.dataset.from = link.from; path.dataset.to = link.to; }
   lines.append(path);
 }
+
 function drawLinks() {
   lines.replaceChildren();
   links.forEach(link => {
@@ -181,6 +346,7 @@ function drawLinks() {
     }
   }
 }
+
 function selectConnection(link, focus = false) {
   if (running || source || wireDrag) return;
   selectedLink = link;
@@ -193,10 +359,12 @@ function selectConnection(link, focus = false) {
   }
   say(`Selected ${label(link.from)} → ${label(link.to)}. Use Remove connection to delete it.`);
 }
+
 function clearConnectionSelection() {
   selectedLink = null;
   removeConnectionButton.hidden = true;
 }
+
 function updateLinks() {
   linkList.replaceChildren();
   if (!links.length) {
@@ -211,6 +379,7 @@ function updateLinks() {
   });
   drawLinks();
 }
+
 function move(type, x, y) {
   const block = blockFor(type);
   const maxX = Math.max(0, board.clientWidth - block.offsetWidth);
@@ -219,9 +388,11 @@ function move(type, x, y) {
   positionBlock(type);
   drawLinks();
 }
+
 function validDestination(type) {
   return source && source.type !== type && !links.some(link => link.from === source.type && link.to === type);
 }
+
 function beginConnection(type, edge) {
   if (running) return;
   selected = null;
@@ -230,13 +401,14 @@ function beginConnection(type, edge) {
   updateMode();
   say(`${label(type)} is the source. Choose a destination block or edge. Press Escape to cancel.`);
 }
+
 function finishConnection(type, edge) {
   if (!source || running) return;
   if (!validDestination(type)) {
     say(source.type === type ? 'A block cannot connect to itself. Choose a different destination.' : `${label(source.type)} → ${label(type)} already exists. Choose another destination.`);
     return;
   }
-  resetJourney();
+  resetRun();
   const link = { from: source.type, to: type, fromEdge: source.edge, toEdge: edge };
   links.push(link);
   pulseLink = link;
@@ -247,16 +419,20 @@ function finishConnection(type, edge) {
   wireDrag = null;
   updateMode();
   updateLinks();
+  reevaluateDesign();
 }
+
 function boardPoint(event) {
   const rect = board.getBoundingClientRect();
   return { x: event.clientX - rect.left - board.clientLeft, y: event.clientY - rect.top - board.clientTop };
 }
+
 function targetAt(event) {
   const element = document.elementFromPoint(event.clientX, event.clientY);
   const block = element && element.closest('.placed');
   return block && board.contains(block) ? block : null;
 }
+
 function place(type, x, y) {
   const block = document.createElement('div');
   block.className = 'placed';
@@ -317,15 +493,6 @@ function place(type, x, y) {
   move(type, x - block.offsetWidth / 2, y - block.offsetHeight / 2);
   body.addEventListener('click', () => {
     if (drag && drag.moved) return;
-    if (!source && type === setting?.type) {
-      palette.open = true;
-      settingPanel.hidden = false;
-      settingInput.focus();
-      if (setting.options && navigator.userActivation?.isActive && settingInput.showPicker) {
-        try { settingInput.showPicker(); } catch { /* The focused select remains available. */ }
-      }
-      return;
-    }
     if (source) finishConnection(type, nearestEdge(block, edgePoint(blockFor(source.type), source.edge)));
   });
   body.addEventListener('keydown', event => {
@@ -364,18 +531,22 @@ function place(type, x, y) {
   });
   selected = null;
   updateTray();
+  updateSettingStates();
   if (!errorHeading.hidden) status.textContent = validateDesign();
-  say(type === setting?.type && setting.options ? `${label(type)} placed. Select it to configure ${setting.label.toLowerCase()}.` : `${label(type)} placed. Move it or choose another block.`);
+  reevaluateDesign();
+  say(`${label(type)} placed. Move it or choose another block.`);
   body.focus();
 }
-board.addEventListener('click', event => {
+
+function onBoardClick(event) {
   if (event.target !== board || running) return;
   if (source) { cancelConnection(); say('Connection cancelled.'); return; }
   if (!selected) return;
   const point = boardPoint(event);
   place(selected, point.x, point.y);
-});
-board.addEventListener('keydown', event => {
+}
+
+function onBoardKeydown(event) {
   if (event.target !== board || !selected || running || !['Enter', ' '].includes(event.key)) return;
   event.preventDefault();
   const width = narrowScreen.matches ? 100 : 120;
@@ -396,154 +567,161 @@ board.addEventListener('keydown', event => {
   });
   if (point) place(selected, point.x, point.y);
   else say('No clear space found. Close a panel or move a block, then try again.');
-});
-document.addEventListener('keydown', event => {
-  if (event.key === 'Escape' && (source || wireDrag)) {
-    if (wireDrag) wireDrag.dot.dataset.suppressClick = 'true';
-    cancelConnection();
-    say('Connection cancelled.');
-  }
-});
-removeConnectionButton.addEventListener('click', () => {
-  if (running || !selectedLink) return;
-  const removed = selectedLink;
-  const index = links.indexOf(removed);
-  if (index < 0) { clearConnectionSelection(); return; }
-  links.splice(index, 1);
-  clearConnectionSelection();
+}
+
+function onEscape(event) {
+  if (event.key !== 'Escape' || (!source && !wireDrag)) return;
+  if (wireDrag) wireDrag.dot.dataset.suppressClick = 'true';
   cancelConnection();
-  resetJourney();
-  updateLinks();
-  document.querySelector('#undo').focus();
-  say(`Removed ${label(removed.from)} → ${label(removed.to)}.`);
-});
-document.querySelector('#undo').addEventListener('click', () => {
+  say('Connection cancelled.');
+}
+
+function onResize() {
+  types.filter(type => positions[type]).forEach(positionBlock);
+  drawLinks();
+}
+
+function wirePanels() {
+  if (narrowScreen.matches) { palette.open = false; lessonPanel.open = false; }
+  palette.addEventListener('toggle', () => { if (narrowScreen.matches && palette.open) lessonPanel.open = false; });
+  lessonPanel.addEventListener('toggle', () => { if (narrowScreen.matches && lessonPanel.open) palette.open = false; });
+}
+
+function wireBoard() {
+  board.addEventListener('click', onBoardClick);
+  board.addEventListener('keydown', onBoardKeydown);
+  document.addEventListener('keydown', onEscape);
+  window.addEventListener('resize', onResize);
+}
+
+function wireActions() {
+  document.querySelector('#reset').addEventListener('click', resetBoard);
+  document.querySelector('#undo').addEventListener('click', undoLink);
+  removeConnectionButton.addEventListener('click', removeSelectedLink);
+  deployButton.addEventListener('click', deploy);
+}
+
+function undoLink() {
   if (running) return;
   const removed = links.pop();
   clearConnectionSelection();
-  if (removed) resetJourney();
+  if (removed) resetRun();
   cancelConnection();
   updateLinks();
+  reevaluateDesign();
   say(removed ? `Removed ${label(removed.from)} → ${label(removed.to)}.` : 'There is no connection to undo.');
-});
-function resetJourney() {
-  runVersion += 1;
-  window.clearTimeout(timer);
-  running = false;
-  deployButton.setAttribute('aria-disabled', 'false');
-  deployLabel.textContent = 'Deploy design';
-  result.hidden = true;
-  count.textContent = 'READY';
-  statusCard.classList.remove('has-error');
-  errorHeading.hidden = true;
-  status.textContent = 'Deploy a valid design to start the simulated request.';
-  board.querySelectorAll('.component.active').forEach(component => component.classList.remove('active'));
-  activeLink = null;
-  lines.querySelectorAll('.active').forEach(line => line.classList.remove('active'));
 }
-document.querySelector('#reset').addEventListener('click', () => {
-  resetJourney();
-  types.forEach(type => { delete positions[type]; });
-  if (setting) settingInput.value = setting.initial;
-  if (setting?.options) settingPanel.hidden = true;
-  links.length = 0;
+
+function removeSelectedLink() {
+  if (running || !selectedLink) return;
+  const index = links.indexOf(selectedLink);
   clearConnectionSelection();
-  selected = null;
+  if (index < 0) return;
+  const removed = links.splice(index, 1)[0];
   cancelConnection();
-  drag = null;
-  board.querySelectorAll('.placed').forEach(block => block.remove());
-  updateTray();
+  resetRun();
   updateLinks();
-  say('Board reset. Choose a block to begin.');
-});
+  reevaluateDesign();
+  document.querySelector('#undo').focus();
+  say(`Removed ${label(removed.from)} → ${label(removed.to)}.`);
+}
 
 function validateDesign() {
   const missing = types.filter(type => !positions[type]);
   if (missing.length) return `Place the missing blocks: ${missing.map(label).join(', ')}.`;
-  const required = types.slice(1).map((to, index) => ({ from: types[index], to }));
-  const absent = required.filter(expected => !links.some(link => link.from === expected.from && link.to === expected.to));
-  const extra = links.filter(link => !required.some(expected => link.from === expected.from && link.to === expected.to));
-  if (absent.length || extra.length) {
-    const changes = [];
-    if (absent.length) changes.push(`Add ${absent.map(link => `${label(link.from)} → ${label(link.to)}`).join(' and ')}`);
-    if (extra.length) changes.push(`remove extra or reversed ${extra.map(link => `${label(link.from)} → ${label(link.to)}`).join(' and ')} (select a connection to remove it, or use Undo)`);
-    return `${changes.join('; ')}.`;
+  const absent = requiredLinks.filter(expected => !links.some(link => link.from === expected.from && link.to === expected.to));
+  if (!absent.length) return '';
+  return `Add ${absent.map(link => `${label(link.from)} → ${label(link.to)}`).join(' and ')}.`;
+}
+
+function validateSettings() {
+  for (const record of settingRecords.values()) {
+    if (!record.input || !positions[record.entry.type] || record.input.validity.valid) continue;
+    const { min, max } = rangeOf(record.entry, record.definition);
+    const unit = record.definition.unit ? ` ${record.definition.unit}` : '';
+    return `Set ${record.definition.label} to a value from ${min} to ${max}${unit}.`;
   }
   return '';
 }
-const steps = [
-  { active: 'user', from: 'user', to: 'server', text: 'The browser sends a request to the server for a profile.' },
-  { active: 'server', from: 'server', to: 'database', text: 'The server reads the database for the requested profile.' },
-  { active: 'database', from: 'server', to: 'database', text: 'The database returns the profile record to the server.' },
-  { active: 'server', from: 'user', to: 'server', text: 'The server returns the response to the browser.' }
-];
-function highlight(component, from, to) {
+
+function highlight(activeType, from, to) {
   activeLink = from && to ? { from, to } : null;
-  board.querySelectorAll('.placed').forEach(block => block.querySelector('.component').classList.toggle('active', block.dataset.type === component));
+  board.querySelectorAll('.placed').forEach(block => block.querySelector('.component').classList.toggle('active', block.dataset.type === activeType));
   lines.querySelectorAll('.connection:not(.preview)').forEach(line => line.classList.toggle('active', line.dataset.from === from && line.dataset.to === to));
 }
-deployButton.addEventListener('click', () => {
+
+function deploy() {
   if (wireDrag) wireDrag.dot.dataset.suppressClick = 'true';
   drag = null;
-  resetJourney();
+  resetRun();
   cancelConnection();
   selected = null;
   updateTray();
-  let error = validateDesign();
-  if (!error && scenario) {
-    if (!settingInput.validity.valid) error = setting.options ? `Select a value for ${setting.label}.` : `Set ${setting.label} to a whole number from ${setting.min} to ${setting.max}.`;
-    else {
-      const outcome = scenario.simulate(Number(settingInput.value));
-      if (!outcome.pass) error = outcome.text;
-      else {
-        count.textContent = 'COMPLETE';
-        status.textContent = outcome.text;
-        lessonPanel.open = true;
-        result.hidden = false;
-        say('Deployment met the target. Open the mission brief for the results.');
-        result.scrollIntoView({block:'nearest'});
-        return;
-      }
-    }
-  }
-  if (error) {
-    lessonPanel.open = true;
-    count.textContent = 'NEEDS CHANGES';
-    statusCard.classList.add('has-error');
-    errorHeading.hidden = false;
-    status.textContent = error;
-    statusCard.scrollIntoView({ block: 'nearest' });
-    return;
-  }
+  const error = validateDesign() || validateSettings();
+  if (error) { showDesignError(error); return; }
+  const outcome = reevaluateDesign();
+  if (outcome.pass) playSteps();
+  else showFailure(outcome);
+}
+
+function showDesignError(message) {
+  lessonPanel.open = true;
+  count.textContent = 'NEEDS CHANGES';
+  statusCard.classList.add('has-error');
+  errorHeading.hidden = false;
+  status.textContent = message;
+  statusCard.scrollIntoView({ block: 'nearest' });
+}
+
+function showFailure(outcome) {
+  const messages = [builderProblem.resultText.fail, ...outcome.goals.filter(goal => !goal.pass).map(goal => goal.message), ...outcome.messages];
+  lessonPanel.open = true;
+  count.textContent = 'NEEDS CHANGES';
+  statusCard.classList.add('has-error');
+  errorHeading.hidden = false;
+  status.textContent = messages.filter(Boolean).join(' ');
+  statusCard.scrollIntoView({ block: 'nearest' });
+  say('The design missed a goal. Read the mission brief for the result.');
+}
+
+function playSteps() {
+  const steps = builderProblem.steps || [];
   running = true;
-  say('Design valid. Simulating the request; deploy again to restart or reset at any time.');
-  const version = ++runVersion;
+  const version = runVersion;
   let index = 0;
-  function advance() {
+  const advance = () => {
     if (version !== runVersion) return;
-    if (index === steps.length) {
-      highlight('user');
-      count.textContent = 'COMPLETE';
-      status.textContent = 'The browser received the sample profile. Journey complete!';
-      result.hidden = false;
-      lessonPanel.open = true;
-      say('Journey complete. Open the mission brief to continue.');
-      result.scrollIntoView({ block: 'nearest' });
-      deployLabel.textContent = 'Replay journey';
-      deployButton.setAttribute('aria-disabled', 'false');
-      running = false;
-      return;
-    }
     const step = steps[index];
+    if (!step) { finishRun(); return; }
     highlight(step.active, step.from, step.to);
     count.textContent = `STEP ${index + 1} / ${steps.length}`;
     status.textContent = step.text;
     if (!lessonPanel.open) say(step.text);
     index += 1;
-    timer = window.setTimeout(advance, 1800);
-  }
+    timer = window.setTimeout(advance, stepDurationMs);
+  };
+  count.textContent = 'RUNNING';
+  say('Design valid. Playing the steps; deploy again to restart or reset at any time.');
   advance();
-});
-window.addEventListener('resize', () => { types.filter(type => positions[type]).forEach(positionBlock); drawLinks(); });
-updateTray();
 }
+
+function finishRun() {
+  highlight();
+  count.textContent = 'COMPLETE';
+  status.textContent = 'Every goal passed. Read the result below.';
+  const tag = document.createElement('span');
+  tag.textContent = 'DEPLOYED';
+  const message = document.createElement('strong');
+  message.textContent = builderProblem.resultText.pass;
+  result.replaceChildren(tag, message, continueLink);
+  result.hidden = false;
+  lessonPanel.open = true;
+  result.scrollIntoView({ block: 'nearest' });
+  say('The design passed. Open the mission brief for the result.');
+  deployLabel.textContent = 'Deploy again';
+  deployButton.setAttribute('aria-disabled', 'false');
+  running = false;
+}
+
+if (builderProblem) startBuilder();
+else showMissingProblem();
